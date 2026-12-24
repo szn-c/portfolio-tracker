@@ -22,9 +22,10 @@ pod adresem <http://127.0.0.1:8420>. Okno programu musi zostać otwarte.
 XTB [wyłączyło swoje API 14 marca 2025](https://www.xtb.com/int/help-center/our-platforms-1/do-you-offer-api-1),
 więc program nie łączy się z rachunkiem bezpośrednio. Czyta eksporty z xStation:
 
-1. Zaloguj się w przeglądarce na <https://xstation5.xtb.com> i przełącz na wybrany rachunek.
-2. Otwórz **Historia** nad wykresem, potem **Operacje gotówkowe**, i ustaw daty od założenia rachunku.
-3. Wyeksportuj raport do Excela. Nie zmieniaj nazwy pliku, bo może zawierać numer rachunku.
+1. Zaloguj się w przeglądarce na <https://xstation5.xtb.com>.
+2. Otwórz **Historia** nad wykresem i ustaw daty od założenia rachunku.
+3. Wyeksportuj raport do Excela. XTB może spakować wszystkie rachunki w jeden ZIP; nie musisz go
+   rozpakowywać. Nie zmieniaj nazw plików, bo zawierają numer i rodzaj rachunku.
 4. Zapisz plik w folderze `dane/import` albo przeciągnij go do okna programu.
 
 Folder jest sprawdzany co 15 sekund. W zakładce Dane możesz wskazać inny, np. Pobrane.
@@ -41,7 +42,8 @@ Do internetu trafiają tylko symbole instrumentów, kody walut i zakres dat.
 ## Co pokazuje
 
 - **Pulpit:** wartość na tle wpłat, zysk i jego składniki, skład portfela.
-- **Pozycje:** wartość, zysk i kurs każdej spółki oraz sprzedane pozycje rozliczone metodą FIFO.
+- **Pozycje:** wartość, zysk i kurs każdej spółki oraz sprzedane pozycje, rozliczone
+  tak jak w XTB: z tą pozycją, którą zamykasz, a bez jej numeru metodą FIFO.
 - **Wyniki:** stopa zwrotu (TWR), stopa roczna od wpłat (XIRR), zmienność, wskaźnik Sharpe'a,
   największy spadek, porównanie z rynkiem, wyniki miesiąc po miesiącu.
 - **Operacje:** pełna historia z wyszukiwaniem, zmianą rodzaju i dodawaniem ręcznym.

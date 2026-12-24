@@ -14,6 +14,10 @@ const today = () => new Date().toLocaleDateString('sv-SE');
 
 export function pulpit(app) {
   const { summary: s, series, metrics, positions } = app.data;
+  if (!positions.length && !series.value.some((v) => Math.abs(v) >= 1))
+    return h('section.panel', h('h2', 'Ten rachunek jest pusty'),
+      h('p', 'Pieniądze tylko przez niego przechodzą, np. w drodze na IKE. Wyniki znajdziesz pod „Wszystko” albo na rachunku, na którym inwestujesz.'),
+      h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => app.go('operacje') }, 'Pokaż operacje'));
   const lines = [
     { name: 'Wartość', color: '--series-1', values: series.value, area: true },
     { name: 'Wpłacone', color: '--text-3', values: series.deposits },
@@ -420,6 +424,7 @@ export async function dane(app) {
   const { state } = app;
   const instruments = await api('instruments');
   const broken = instruments.filter((i) => i.error || !i.last_day);
+  const otherErrors = state.quotes.errors.filter((e) => !broken.some((i) => e.startsWith(`${i.symbol}:`)));
   return [
     h('div.cols.even',
       h('section.panel', h('h2', 'Wczytaj eksport z XTB'), dropZone(app), exportSteps(), h('p.muted.small', 'Możesz wczytywać pliki z nakładającymi się okresami. Powtórzone operacje pomijam.')),
@@ -438,7 +443,7 @@ export async function dane(app) {
       h('ul.rows', broken.map((i) => h('li',
         h('button.main', { type: 'button', onclick: () => instrumentForm(app, i.symbol) }, h('b', i.symbol), h('small', i.error || (state.quotes.running ? 'Pobieram…' : 'Jeszcze nie pobrano'))), h('div'),
         h('button.btn', { type: 'button', onclick: () => instrumentForm(app, i.symbol) }, 'Popraw'))))),
-    state.quotes.errors.length > 0 && h('section.panel', h('h2', 'Ostatnie pobieranie kursów'), h('ul.warns', state.quotes.errors.map((e) => h('li', e)))),
+    otherErrors.length > 0 && h('section.panel', h('h2', 'Ostatnie pobieranie kursów'), h('ul.warns', otherErrors.map((e) => h('li', e)))),
     settingsPanel(app),
     state.imports.length > 0 && h('section.panel', h('h2', 'Wczytane pliki'), state.imports.map((i) => importRow(i))),
   ];
@@ -454,14 +459,14 @@ function importRow(entry) {
 }
 
 const exportSteps = () => h('ol.steps',
-  h('li', h('span', 'Zaloguj się w przeglądarce na xstation5.xtb.com i przełącz na rachunek: IKE, IKZE lub zwykły.')),
-  h('li', h('span', 'Otwórz Historię nad wykresem, potem Operacje gotówkowe. Ustaw daty od założenia rachunku.')),
-  h('li', h('span', 'Wyeksportuj raport do Excela i nie zmieniaj nazwy pliku. Powtórz dla każdego rachunku.')));
+  h('li', h('span', 'Zaloguj się w przeglądarce na xstation5.xtb.com.')),
+  h('li', h('span', 'Otwórz Historię nad wykresem i ustaw daty od założenia rachunku.')),
+  h('li', h('span', 'Wyeksportuj raport do Excela. Plik ZIP może zawierać od razu wszystkie rachunki; nie musisz go rozpakowywać.')));
 
 function dropZone(app) {
-  const input = h('input', { type: 'file', accept: '.xlsx,.csv', multiple: true, hidden: true, onchange: () => upload(app, [...input.files]) });
+  const input = h('input', { type: 'file', accept: '.zip,.xlsx,.csv', multiple: true, hidden: true, onchange: () => upload(app, [...input.files]) });
   const zone = h('div.drop',
-    h('p', 'Przeciągnij tu pliki z xStation albo wybierz je z dysku.'),
+    h('p', 'Przeciągnij tu plik ZIP lub Excel z XTB albo wybierz go z dysku.'),
     h('button.btn.primary', { type: 'button', onclick: () => input.click() }, 'Wybierz pliki'), input);
   zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
   zone.addEventListener('dragleave', () => zone.classList.remove('over'));
@@ -476,7 +481,9 @@ async function upload(app, files, accountId) {
     body.append('file', file);
     if (accountId) body.append('account_id', accountId);
     try {
-      reports.push(await api('import', { method: 'POST', body }));
+      const result = await api('import', { method: 'POST', body });
+      reports.push(...result.reports);
+      failures.push(...result.failures);
     } catch (error) {
       if (error.status === 409 && !accountId) { await app.reload(); return chooseAccount(app, file, error.message); }
       failures.push(`${file.name}: ${error.message}`);

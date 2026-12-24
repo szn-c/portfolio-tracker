@@ -75,6 +75,7 @@ export function lineChart({ label, days, series, format, axis = format, height =
     const pad = (high - low || Math.abs(high) || 1) * 0.06;
     if (!(zero && low === 0)) low -= pad;
     if (!(zero && high === 0)) high += pad;
+    if (high - low < 1e-9) high = low + 1; // same zera, np. rachunek używany tylko do przelewów
     const ticks = niceTicks(low, high, height > 200 ? 4 : 2);
     const left = 8 + Math.max(...ticks.map((t) => axis(t).length)) * 6.6, right = 8, top = 8, bottom = 24;
     const inner = width - left - right, tall = height - top - bottom;

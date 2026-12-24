@@ -62,6 +62,7 @@ class Op:
     qty: float | None
     price: float | None
     amount: float  # PLN
+    position: str | None = None
 
 
 @dataclass
@@ -69,6 +70,7 @@ class Lot:
     day: str
     qty: float
     cost: float  # PLN za całość
+    position: str | None = None
 
 
 @dataclass
@@ -167,7 +169,8 @@ def load_ops(conn: sqlite3.Connection, account_ids: list[int], market: Market) -
             factor = market.split_factor(r["symbol"], day, price)
             qty, price = qty * factor, price / factor if price else price
         ops.append(
-            Op(r["id"], r["account_id"], day, r["kind"], r["symbol"], qty, price, r["amount"] * rate)
+            Op(r["id"], r["account_id"], day, r["kind"], r["symbol"], qty, price,
+               r["amount"] * rate, r["position"])
         )
     return ops
 
@@ -184,7 +187,11 @@ class ClosedLot:
 
 
 class Ledger:
-    """Stan rachunków po kolejnych operacjach. Sprzedaż rozlicza najstarsze sztuki (FIFO)."""
+    """Stan rachunków po kolejnych operacjach.
+
+    Sprzedaż rozlicza pozycję, którą zamknęło XTB, a gdy eksport nie podaje jej numeru,
+    najstarsze sztuki (FIFO).
+    """
 
     def __init__(self) -> None:
         self.holdings: dict[tuple[int, str], Holding] = defaultdict(Holding)
@@ -202,7 +209,7 @@ class Ledger:
         if op.kind in EXTERNAL:
             self.net_deposits += op.amount
         elif op.kind == "buy" and op.symbol and op.qty:
-            self.holdings[op.account_id, op.symbol].lots.append(Lot(op.day, op.qty, -op.amount))
+            self.holdings[op.account_id, op.symbol].lots.append(Lot(op.day, op.qty, -op.amount, op.position))
             self.last_trade[op.symbol] = abs(op.amount) / op.qty
         elif op.kind == "sell" and op.symbol and op.qty:
             self._sell(op)
@@ -220,7 +227,7 @@ class Ledger:
         if op.amount:
             self.last_trade[op.symbol] = abs(op.amount) / op.qty
         remaining = op.qty
-        for lot_day, qty, cost in self._take(op.account_id, op.symbol, op.qty):
+        for lot_day, qty, cost in self._take(op.account_id, op.symbol, op.qty, op.position):
             proceeds = op.amount * qty / op.qty
             self.closed.append(
                 ClosedLot(op.symbol, op.account_id, lot_day, op.day, qty, cost, proceeds)
@@ -236,18 +243,20 @@ class Ledger:
         assert op.symbol and op.qty
         self.realised[op.symbol] += op.amount
         if op.qty > 0:
-            self.holdings[op.account_id, op.symbol].lots.append(Lot(op.day, op.qty, 0.0))
+            self.holdings[op.account_id, op.symbol].lots.append(Lot(op.day, op.qty, 0.0, op.position))
             return
         for _, _, cost in self._take(op.account_id, op.symbol, -op.qty):
             self.realised[op.symbol] -= cost
 
-    def _take(self, account_id: int, symbol: str, wanted: float) -> list[tuple[str, float, float]]:
+    def _take(
+        self, account_id: int, symbol: str, wanted: float, position: str | None = None
+    ) -> list[tuple[str, float, float]]:
         lots = self.holdings[account_id, symbol].lots
         taken = []
         while wanted > EPS and lots:
-            lot = lots[0]
+            lot = next((x for x in lots if position and x.position == position), lots[0])
             if lot.qty <= wanted + EPS:
-                lots.popleft()
+                lots.remove(lot)
                 qty, cost = lot.qty, lot.cost
             else:
                 qty, cost = wanted, lot.cost * wanted / lot.qty
@@ -288,16 +297,20 @@ def run(ops: list[Op], market: Market, today: str) -> tuple[Ledger, History]:
     index, previous = 0, 0.0
     while day <= end:
         key = day.isoformat()
-        inflow = outflow = 0.0
+        inflow = outflow = moved = 0.0
         traded = False
         while index < len(ops) and ops[index].day == key:
             op = ops[index]
             ledger.apply(op)
-            if op.kind in EXTERNAL:
+            if op.kind == "transfer":
+                moved += op.amount  # przelew między własnymi rachunkami znosi się do zera
+            elif op.kind in EXTERNAL:
                 inflow += max(op.amount, 0.0)
                 outflow += max(-op.amount, 0.0)
             traded = True
             index += 1
+        inflow += max(moved, 0.0)
+        outflow += max(-moved, 0.0)
         if traded or day == end:
             quantities = ledger.quantities()
         value = ledger.cash + sum(q * ledger.price(market, s, key) for s, q in quantities.items())

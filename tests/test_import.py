@@ -1,4 +1,7 @@
 import io
+import json
+import zipfile
+from datetime import datetime
 
 import httpx
 import pytest
@@ -59,6 +62,49 @@ MODERN = workbook(
 )
 
 
+def report_2026(number, currency_title, product, cash, positions):
+    """Układ eksportu z końca 2026 r. Liczby i numery są zmyślone."""
+    head = lambda title: [["Account number", number], [title, ""], ["Date from (UTC)", datetime(2006, 1, 1)],
+                          ["Date to (UTC)", datetime(2026, 12, 24, 12, 0)]]
+    return workbook(
+        ("Closed Positions", [*head("Closed Positions"),
+            ["Instrument", "Ticker", "Category", "Type", "Volume", "Open Price", "Open Time (UTC)", "Close Price", "Close Time (UTC)", "Position ID", "Comment"],
+            ["CD Projekt", "CDR.PL", "STOCK", "BUY", 1, 5.5, datetime(2026, 11, 2), 6, datetime(2026, 11, 9), 902.0, ""],
+            ["Nowa", "NEW.PL", "STOCK", "BUY", 1, 0.001, datetime(2026, 11, 5), 20, datetime(2026, 11, 6), 903.0, "CDR.PL spinoff"]] if product == "IKE" else [["x"]]),
+        ("Cash Operations", [*head("Cash Operations"),
+            ["Type", "Instrument", "Ticker", "Category", "Time", "Amount", "ID", "Comment", "Product", "Position ID"],
+            *[[*row[:8], product, row[8] if len(row) > 8 else ""] for row in cash],
+            ["Total", None, None, None, None, 0]]),
+        ("Open Positions", [["Account number", "50000001"], ["Open Positions", ""],
+            ["Data as of report generated", datetime(2026, 12, 24, 12, 0)], ["Product", "Metric", "Amount", "Currency"],
+            [product, "Open position value", 100, ""], [],
+            ["Product", "Instrument/Position", "Ticker", "Category", "Type", "Volume", "Value", "Current price", "Open price", "Open time (UTC)"],
+            *[[product, *row] for row in positions]]),
+    )
+
+
+ZIP_2026 = io.BytesIO()
+with zipfile.ZipFile(ZIP_2026, "w") as archive:
+    day = datetime(2026, 11, 2, 10, 0)
+    archive.writestr("50000001/PLN_50000001_2006-01-01_2026-12-24.xlsx", report_2026("50000001", "PLN", "My Trades", [
+        ("Deposit", "", "", "", day, 300.0, "1", "BLIK deposit"),
+        ("IKE deposit", "", "", "", day, -300.0, "2", "Transfer out operation on account with id 50000001"),
+    ], []))
+    archive.writestr("50000001/IKE_50000002_2006-01-01_2026-12-24.xlsx", report_2026("50000002", "", "IKE", [
+        ("IKE deposit", "", "", "", day, 300.0, "3", "Transfer in operation on account with id 50000002"),
+        ("Stock purchase", "CD Projekt", "CDR.PL", "STOCK", day, -50.0, "4", "OPEN BUY CDR.PL 10 @ 5.00", "901"),
+        ("Stock purchase", "CD Projekt", "CDR.PL", "STOCK", day, -5.5, "5", "OPEN BUY 1/1.5 @ 5.50", "902"),
+        ("Stocks/ETF sale", "CD Projekt", "CDR.PL", "STOCK", datetime(2026, 11, 9, 9, 0), 6.0, "6", "CLOSE BUY CDR.PL 1/3 @ 6.00", "902"),
+        ("Stocks/ETF sale", "Nowa", "NEW.PL", "STOCK", datetime(2026, 11, 6, 9, 0), 20.0, "9", "CLOSE BUY 1 @ 20.00", "903"),
+        ("Dividend from foreign company on PL market", "CD Projekt", "CDR.PL", "STOCK", datetime(2026, 11, 10), 2.0, "7", "CDR.PL USD 0.35/ SHR"),
+        ("Tax from dividend from foreign company on PL market", "CD Projekt", "CDR.PL", "STOCK", datetime(2026, 11, 10), -0.3, "8", "CDR.PL PLN TFCPLM 15%"),
+    ], [
+        ("CD Projekt", "CDR.PL", "STOCK", "", 10, 70.0, "", 5.0, ""),
+        ("901", "CDR.PL", "", "BUY", 6, 42.0, 7, 5.0, day),
+        ("901b", "CDR.PL", "", "BUY", 4, 28.0, 7, 5.0, day),
+    ]))
+
+
 @pytest.fixture
 def client(tmp_path):
     with TestClient(create_app(tmp_path, background=False)) as test_client:
@@ -66,7 +112,10 @@ def client(tmp_path):
 
 
 def send(client, name, content, **data):
-    return client.post("/api/import", files={"file": (name, content)}, data=data)
+    response = client.post("/api/import", files={"file": (name, content)}, data=data)
+    if response.is_success and not name.endswith(".zip"):
+        response._content = json.dumps(response.json()["reports"][0]).encode()
+    return response
 
 
 def test_legacy_layout():
@@ -94,6 +143,7 @@ def test_modern_layout_uses_file_name():
     ("EUR_12345_2026-01-01_2026-12-31.xlsx", ("12345", "EUR")),
     ("PLN_51234567_2025-01-01_2025-12-31 (1).xlsx", ("51234567", "PLN")),
     ("account_1234567_pl_xlsx_2005-12-31_2025-01-01.xlsx", ("1234567", None)),
+    ("IKE_54000000_2006-01-01_2026-12-24.xlsx", ("54000000", None)),
     ("raport 20250101.xlsx", (None, None)),
 ])
 def test_account_from_file_name(name, expected):
@@ -155,6 +205,36 @@ def test_import_twice_adds_nothing(client):
     assert (second["added"], second["skipped"]) == (0, 8)
     account = client.get("/api/state").json()["accounts"]
     assert [(a["type"], a["ops"]) for a in account] == [("ike", 8)]
+
+
+def test_zip_with_all_accounts(client):
+    result = send(client, "50000001_2006-01-01_2026-12-24.zip", ZIP_2026.getvalue()).json()
+    assert result["failures"] == [] and [r["warnings"] for r in result["reports"]] == [[], []]
+    accounts = client.get("/api/state").json()["accounts"]
+    assert [(a["number"], a["type"], a["currency"]) for a in accounts] == [
+        ("50000001", "zwykly", "PLN"), ("50000002", "ike", "PLN"),
+    ]
+    data = client.get("/api/portfolio").json()
+    position = data["positions"][0]
+    assert (position["symbol"], position["name"], position["asset_class"], position["qty"]) == ("CDR.PL", "CD Projekt", "Akcje", 10)
+    assert position["price"] == 7  # kurs z raportu, dopóki nie ma notowań z Yahoo
+    # Przelew na IKE nie jest drugą wpłatą.
+    assert data["summary"]["net_deposits"] == 300
+    assert data["summary"]["value"] == pytest.approx(300 - 55.5 + 6 + 20 + 1.7 + 10 * 7)
+    # Sprzedana jest droższa, wskazana pozycja 902, a nie najstarsza 901.
+    assert position["cost"] == 50
+    # Akcja z wydzielenia nie kosztowała nic, więc cała sprzedaż jest zyskiem.
+    assert data["summary"]["realised"] == pytest.approx(0.5 + 20) and data["oversold"] == []
+    assert client.get("/api/limits").json()["kinds"]["ike"]["years"][0]["paid"] == 300
+    again = send(client, "x.zip", ZIP_2026.getvalue()).json()["reports"]
+    assert [r["added"] for r in again] == [0, 0]
+
+
+def test_bad_zip(client):
+    assert send(client, "x.zip", b"nie zip").status_code == 422
+    empty = io.BytesIO()
+    zipfile.ZipFile(empty, "w").close()
+    assert "nie ma plików" in send(client, "x.zip", empty.getvalue()).json()["detail"]
 
 
 def test_missing_history_is_flagged(client):
@@ -231,6 +311,8 @@ def test_folder_watcher(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM ops").fetchone()[0] == 8
         statuses = {r[0]: r[1] for r in conn.execute("SELECT file_name, status FROM imports")}
     assert statuses == {"raport.xlsx": "ok", "inny.xlsx": "pominiety"}
+    (tmp_path / "import" / "xtb.zip").write_bytes(ZIP_2026.getvalue())
+    assert [watcher.scan(), watcher.scan(), watcher.scan()] == [0, 1, 0]
 
 
 def yahoo_payload(currency="PLN", closes=(100.0, None, 102.0), splits=None):

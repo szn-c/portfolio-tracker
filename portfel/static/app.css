@@ -68,6 +68,7 @@ main { padding: 16px; display: grid; gap: 16px; max-width: 1240px; margin: 0 aut
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
   border-radius: 10px; font-weight: 650; white-space: nowrap; background: var(--raised); color: var(--text-2);
+  text-decoration: none;
 }
 .btn.primary { background: #0369a1; color: #fff; }
 .btn.danger { background: #4c0519; color: #fecdd3; }

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS ops (
     price       REAL,
     amount      REAL NOT NULL DEFAULT 0,
     comment     TEXT NOT NULL DEFAULT '',
+    position    TEXT,
     UNIQUE (account_id, ext_key)
 );
 CREATE INDEX IF NOT EXISTS ops_by_time ON ops (account_id, ts);
@@ -103,6 +104,8 @@ class Database:
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+            if "position" not in {r["name"] for r in conn.execute("PRAGMA table_info(ops)")}:
+                conn.execute("ALTER TABLE ops ADD COLUMN position TEXT")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

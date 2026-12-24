@@ -40,6 +40,18 @@ def test_fifo_and_profit_breakdown_add_up_to_value():
     assert history.value[-1] == pytest.approx(1000 + 220 + unrealised + 10 - 1.9)
 
 
+def test_sale_closes_the_chosen_position():
+    ops = [
+        Op(1, 1, "2025-01-02", "buy", "AAA.PL", 5, 10, -50, "a"),
+        Op(2, 1, "2025-01-03", "buy", "AAA.PL", 5, 20, -100, "b"),
+        Op(3, 1, "2025-01-04", "sell", "AAA.PL", 6, 30, 180, "b"),
+    ]
+    ledger, _ = run(ops, market(), "2025-01-04")
+    # 5 szt. ze wskazanej pozycji i 1 najstarsza, bo wskazana się skończyła.
+    assert ledger.realised["AAA.PL"] == pytest.approx(180 - 100 - 10)
+    assert ledger.holdings[1, "AAA.PL"].qty == pytest.approx(4)
+
+
 def test_twr_ignores_deposits():
     # +10%, potem wpłata 1000 i +10% całości: TWR = 21% niezależnie od wielkości wpłaty.
     ops = [

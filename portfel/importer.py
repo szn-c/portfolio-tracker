@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import sqlite3
 import threading
+import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -16,11 +19,32 @@ from .xtb import ParsedFile, XtbFormatError, parse_file
 
 log = logging.getLogger(__name__)
 TYPE_NAMES = {"ike": "IKE", "ikze": "IKZE", "zwykly": "Rachunek zwykły"}
-EXTENSIONS = {".xlsx", ".csv"}
+EXTENSIONS = {".xlsx", ".csv", ".zip"}
+MAX_UNPACKED = 100 * 1024 * 1024
 
 
 class AccountNeeded(ValueError):
     """Plik nie mówi, z którego rachunku pochodzi."""
+
+
+def unpack(name: str, content: bytes) -> list[tuple[str, bytes]]:
+    """XTB pobiera się jako ZIP z osobnym plikiem na rachunek. Inne pliki zwracamy bez zmian."""
+    if not name.lower().endswith(".zip"):
+        return [(name, content)]
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(content))
+        members = [
+            m for m in archive.infolist()
+            if Path(m.filename).suffix.lower() in (".xlsx", ".csv") and not Path(m.filename).name.startswith(("~$", "."))
+        ]
+        if sum(m.file_size for m in members) > MAX_UNPACKED:
+            raise XtbFormatError("Pliki w archiwum są za duże jak na eksport z XTB.")
+        files = [(Path(m.filename).name, archive.read(m)) for m in members]
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
+        raise XtbFormatError("Nie udało się otworzyć archiwum ZIP. Pobierz je z XTB jeszcze raz.") from error
+    if not files:
+        raise XtbFormatError("W archiwum ZIP nie ma plików Excel z XTB.")
+    return files
 
 
 def import_file(
@@ -31,22 +55,36 @@ def import_file(
     parsed = parse_file(name, content, rules)
     account = _account(conn, parsed, account_id)
 
-    added = 0
-    for op in parsed.ops:
-        cursor = conn.execute(
-            """INSERT OR IGNORE INTO ops
-               (account_id, ext_key, source, ts, raw_type, kind, symbol, qty, price, amount, comment)
-               VALUES (?, ?, 'xtb', ?, ?, ?, ?, ?, ?, ?, ?)""",
+    known = {r["ext_key"] for r in conn.execute("SELECT ext_key FROM ops WHERE account_id = ?", (account["id"],))}
+    added = sum(op.ext_key not in known for op in parsed.ops)
+    # Przy powtórce uzupełniamy tylko braki; ręczne zmiany rodzaju operacji zostają.
+    conn.executemany(
+        """INSERT INTO ops
+           (account_id, ext_key, source, ts, raw_type, kind, symbol, qty, price, amount, comment, position)
+           VALUES (?, ?, 'xtb', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (account_id, ext_key) DO UPDATE SET
+             qty = COALESCE(ops.qty, excluded.qty),
+             price = COALESCE(ops.price, excluded.price),
+             position = COALESCE(ops.position, excluded.position)""",
+        [
             (account["id"], op.ext_key, op.ts, op.raw_type, op.kind, op.symbol, op.qty, op.price,
-             op.amount, op.comment),
-        )
-        added += cursor.rowcount
+             op.amount, op.comment, op.position)
+            for op in parsed.ops
+        ],
+    )
     for symbol in {op.symbol for op in parsed.ops if op.symbol}:
         conn.execute(
-            """INSERT INTO instruments (symbol, name) VALUES (?, ?)
-               ON CONFLICT (symbol) DO UPDATE SET name = COALESCE(instruments.name, excluded.name)""",
-            (symbol, parsed.names.get(symbol)),
+            """INSERT INTO instruments (symbol, name, asset_class) VALUES (?, ?, ?)
+               ON CONFLICT (symbol) DO UPDATE SET
+                 name = COALESCE(excluded.name, instruments.name),
+                 asset_class = COALESCE(excluded.asset_class, instruments.asset_class)""",
+            (symbol, parsed.names.get(symbol), parsed.asset_classes.get(symbol)),
         )
+    # Kurs z raportu jest zapasem na wypadek, gdyby Yahoo nie znało instrumentu.
+    conn.executemany(
+        "INSERT OR IGNORE INTO prices (symbol, date, close, source) VALUES (?, ?, ?, 'xtb')",
+        [(symbol, day, price) for symbol, (day, price) in parsed.quotes.items()],
+    )
 
     days = sorted(op.ts[:10] for op in parsed.ops)
     report = {
@@ -155,7 +193,7 @@ class FolderWatcher:
             self.stop.wait(self.interval)
 
     def scan(self) -> int:
-        """Zwraca liczbę wczytanych plików. Plik musi mieć stały rozmiar między przebiegami."""
+        """Zwraca liczbę wczytanych plików. Świeży plik musi mieć stały rozmiar między przebiegami."""
         directory = self.directory()
         if not directory.is_dir():
             return 0
@@ -167,8 +205,8 @@ class FolderWatcher:
             signature = (stat.st_size, stat.st_mtime_ns)
             if self._done.get(path) == signature:
                 continue
-            if self._seen.get(path) != signature:
-                self._seen[path] = signature  # może się jeszcze pobierać
+            if time.time() - stat.st_mtime < 10 and self._seen.get(path) != signature:
+                self._seen[path] = signature  # świeży plik może się jeszcze pobierać
                 continue
             self._done[path] = signature
             if self._import(path):
@@ -179,22 +217,32 @@ class FolderWatcher:
 
     def _import(self, path: Path) -> bool:
         content = path.read_bytes()
+        try:
+            files = unpack(path.name, content)
+        except XtbFormatError as error:
+            self._note(path.name, content, "pominiety", str(error))
+            return False
+        return any([self._import_one(name, data) for name, data in files])
+
+    def _import_one(self, name: str, content: bytes) -> bool:
         digest = _hash(content)
         with self.db.connect() as conn:
             if conn.execute("SELECT 1 FROM imports WHERE file_hash = ?", (digest,)).fetchone():
                 return False
         try:
             with self.db.connect() as conn:
-                import_file(conn, path.name, content)
+                import_file(conn, name, content)
             return True
         except AccountNeeded as error:
-            status, message = "rachunek", str(error)
+            self._note(name, content, "rachunek", str(error))
         except XtbFormatError as error:
-            status, message = "pominiety", str(error)
+            self._note(name, content, "pominiety", str(error))
+        return False
+
+    def _note(self, name: str, content: bytes, status: str, message: str) -> None:
         with self.db.connect() as conn:
             conn.execute(
                 """INSERT OR IGNORE INTO imports (file_hash, file_name, imported_at, status, report)
                    VALUES (?, ?, ?, ?, ?)""",
-                (digest, path.name, _now(), status, json.dumps({"warnings": [message]}, ensure_ascii=False)),
+                (_hash(content), name, _now(), status, json.dumps({"warnings": [message]}, ensure_ascii=False)),
             )
-        return False

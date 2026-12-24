@@ -210,7 +210,7 @@ class QuoteUpdater:
         with self.db.connect() as conn:
             row = conn.execute("SELECT * FROM instruments WHERE symbol = ?", (symbol,)).fetchone()
             known = conn.execute(
-                "SELECT MIN(date), MAX(date) FROM prices WHERE symbol = ? AND source != 'reczna'", (symbol,)
+                "SELECT MIN(date), MAX(date) FROM prices WHERE symbol = ? AND source = 'rynek'", (symbol,)
             ).fetchone()
         ticker = (row["quote_symbol"] if row else None) or yahoo_symbol(symbol)
         since = start
@@ -273,7 +273,7 @@ def store_quotes(conn: sqlite3.Connection, symbol: str, quotes: Quotes) -> None:
            ON CONFLICT (symbol) DO UPDATE SET
              name = COALESCE(instruments.name, excluded.name),
              currency = excluded.currency,
-             asset_class = COALESCE(excluded.asset_class, instruments.asset_class),
+             asset_class = COALESCE(instruments.asset_class, excluded.asset_class),
              updated_at = excluded.updated_at, error = NULL""",
         (symbol, quotes.name, quotes.currency, quotes.asset_class, datetime.now().isoformat(sep=" ", timespec="seconds")),
     )

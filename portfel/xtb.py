@@ -35,6 +35,8 @@ KINDS = {
     "other": "Inna",
 }
 
+ASSET_CLASSES = {"STOCK": "Akcje", "ETF": "ETF"}
+
 COLUMNS = {
     "id": ("id", "operation id", "identyfikator", "nr operacji"),
     "type": ("type", "typ", "operation type", "typ operacji", "rodzaj"),
@@ -45,14 +47,24 @@ COLUMNS = {
     "amount": ("amount", "kwota"),
     "volume": ("volume", "wolumen", "wielkość", "liczba"),
     "open_price": ("open price", "cena otwarcia"),
+    "price": ("current price", "market price", "cena rynkowa", "aktualna cena"),
+    "category": ("category", "kategoria"),
+    "product": ("product", "produkt"),
+    "position": ("position id", "position", "instrument/position", "numer pozycji"),
+    "open_time": ("open time", "czas otwarcia"),
     "close_price": ("close price", "cena zamknięcia"),
     "close_time": ("close time", "close time (utc)", "czas zamknięcia"),
 }
 
 TRADE = re.compile(
-    r"\b(OPEN|CLOSE)\s+(BUY|SELL)\s+([\d.,]+)(?:\s*/\s*[\d.,]+)?\s*@\s*([\d.,]+)", re.IGNORECASE
+    # "OPEN BUY 10 @ 4.58", "CLOSE BUY 3/10 @ 4.58", a od listopada 2026 "OPEN BUY CDR.PL 10 @ 4.58"
+    r"\b(OPEN|CLOSE)\s+(BUY|SELL)\s+(?:\S+\.[A-Z]{2,4}(?:_\d+)?\s+)?"
+    r"([\d.,]+)(?:\s*/\s*[\d.,]+)?\s*@\s*([\d.,]+)",
+    re.IGNORECASE,
 )
 TICKER = re.compile(r"^[A-Z0-9_\-]+\.[A-Z]{2}(?:_\d+)?$")
+INTERNAL_TRANSFER = re.compile(r"\btransfer (in|out) operation\b", re.IGNORECASE)
+CURRENCIES = ("PLN", "EUR", "USD", "GBP", "CZK", "CHF")
 ACCOUNT_NUMBER = re.compile(r"(?<!\d)(\d{6,10})(?!\d)")
 
 
@@ -71,6 +83,7 @@ class ParsedOp:
     price: float | None
     amount: float
     comment: str
+    position: str | None = None  # numer pozycji w XTB, łączy sprzedaż z zakupem
 
 
 @dataclass
@@ -80,13 +93,17 @@ class ParsedFile:
     account_type: str | None = None
     currency: str | None = None
     names: dict[str, str] = field(default_factory=dict)
+    asset_classes: dict[str, str] = field(default_factory=dict)
     open_volumes: dict[str, float] | None = None
+    quotes: dict[str, tuple[str, float]] = field(default_factory=dict)  # symbol: (dzień, kurs)
     warnings: list[str] = field(default_factory=list)
 
 
 def classify(raw_type: str, comment: str = "") -> str:
     """Rodzaj operacji na podstawie nazwy z XTB. Kolejność warunków ma znaczenie."""
     t = raw_type.lower()
+    if INTERNAL_TRANSFER.search(comment):
+        return "transfer"  # np. "IKE deposit" z minusem na rachunku, z którego wyszły pieniądze
 
     def has(*words: str) -> bool:
         return any(w in t for w in words)
@@ -208,6 +225,7 @@ def parse_file(name: str, content: bytes, rules: dict[str, str] | None = None) -
     result = ParsedFile()
     sheets = _load_sheets(name, content)
     cash: tuple[list[tuple], int, dict[str, int]] | None = None
+    position_sheets: list[tuple[list[tuple], int, dict[str, int]]] = []
 
     for _, rows in sheets:
         for index, row in enumerate(rows[:60]):
@@ -215,9 +233,10 @@ def parse_file(name: str, content: bytes, rules: dict[str, str] | None = None) -
             if cash is None and {"type", "time", "amount"} <= columns.keys():
                 cash = (rows, index, columns)
                 break
-            is_open = {"symbol", "volume", "open_price"} <= columns.keys()
-            if is_open and not {"close_price", "close_time"} & columns.keys():
-                result.open_volumes = _open_volumes(rows[index + 1 :], columns)
+            if {"symbol", "volume", "open_price"} <= columns.keys():
+                position_sheets.append((rows, index, columns))
+                if not {"close_price", "close_time"} & columns.keys():
+                    _read_open_positions(rows, index, columns, result)
                 break
     if cash is None:
         raise XtbFormatError(
@@ -228,9 +247,12 @@ def parse_file(name: str, content: bytes, rules: dict[str, str] | None = None) -
     rows, header_index, columns = cash
     _read_account(name, sheets, header_index, rows, result)
     _read_ops(rows, header_index, columns, rules, result)
+    for sheet in position_sheets:
+        _read_free_shares(*sheet, result)
 
     if result.account_type is None:
-        types = " ".join({op.raw_type.lower() for op in result.ops})
+        # Tylko wpływy: przelew na IKE widać też na rachunku, z którego wyszedł.
+        types = " ".join({op.raw_type.lower() for op in result.ops if op.amount > 0})
         if re.search(r"\bikze\b", types):
             result.account_type = "ikze"
         elif re.search(r"\bike\b", types):
@@ -238,15 +260,60 @@ def parse_file(name: str, content: bytes, rules: dict[str, str] | None = None) -
     return result
 
 
-def _open_volumes(rows: list[tuple], columns: dict[str, int]) -> dict[str, float]:
+def _read_open_positions(
+    rows: list[tuple], header_index: int, columns: dict[str, int], result: ParsedFile
+) -> None:
+    """Sztuki i kursy z chwili eksportu. Wiersze podsumowań (bez BUY) pomijamy, żeby nie liczyć dwa razy."""
+    dates = [parse_time(cell) for row in rows[:header_index] for cell in row if isinstance(cell, datetime)]
     volumes: dict[str, float] = {}
-    for row in rows:
+    for row in rows[header_index + 1 :]:
+        if len(row) <= max(columns.values()):
+            continue
         symbol = str(row[columns["symbol"]] or "").strip()
         volume = parse_number(row[columns["volume"]])
         side = str(row[columns["type"]] or "").upper() if "type" in columns else "BUY"
-        if TICKER.match(symbol) and volume is not None and "SELL" not in side:
-            volumes[symbol] = volumes.get(symbol, 0.0) + volume
-    return volumes
+        if not TICKER.match(symbol) or volume is None or "BUY" not in side:
+            continue
+        volumes[symbol] = volumes.get(symbol, 0.0) + volume
+        price = parse_number(row[columns["price"]]) if "price" in columns else None
+        if price and dates and dates[-1]:
+            result.quotes[symbol] = (dates[-1][:10], price)
+    result.open_volumes = volumes
+
+
+def _read_free_shares(
+    rows: list[tuple], header_index: int, columns: dict[str, int], result: ParsedFile
+) -> None:
+    """Akcje otrzymane bez zapłaty, np. z wydzielenia spółki.
+
+    Nie ma ich wśród operacji gotówkowych. W arkuszach pozycji mają cenę otwarcia 0,001 albo 0.
+    """
+    if not {"position", "open_time"} <= columns.keys():
+        return
+    known = {op.position for op in result.ops if op.kind in ("buy", "shares")}
+    comment_column = columns.get("comment")
+    for row in rows[header_index + 1 :]:
+        if len(row) <= max(columns.values()):
+            continue
+        symbol = str(row[columns["symbol"]] or "").strip()
+        price, qty = parse_number(row[columns["open_price"]]), parse_number(row[columns["volume"]])
+        position, ts = _identifier(row[columns["position"]]), parse_time(row[columns["open_time"]])
+        if not TICKER.match(symbol) or not qty or not ts or not position or position in known:
+            continue
+        if price is None or price > 0.001:
+            continue
+        known.add(position)
+        comment = str(row[comment_column] or "").strip() if comment_column is not None else ""
+        result.ops.append(
+            ParsedOp(f"poz|{position}", ts, "Akcje bez zapłaty", "shares", symbol, qty, None, 0.0, comment, position)
+        )
+
+
+def _identifier(value: Any) -> str | None:
+    """Numery pozycji bywają zapisane jako tekst albo liczba zmiennoprzecinkowa."""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value or "").strip().removesuffix(".0") or None
 
 
 def _read_account(
@@ -274,14 +341,13 @@ def _read_account(
     stem = name.rsplit("/", 1)[-1]
     words = re.split(r"[^A-Za-z0-9]+", stem.upper())
     standard = re.match(r"([A-Z]{3})_(\d{4,12})_\d{4}-\d{2}-\d{2}", stem.upper())
-    if standard:  # np. PLN_1234567_2025-01-01_2025-12-31.xlsx
-        result.currency = result.currency or standard.group(1)
+    if standard:  # np. PLN_1234567_2025-01-01_2025-12-31.xlsx albo IKE_1234567_…
         result.account_number = result.account_number or standard.group(2)
     if result.account_number is None:
         numbers = [w for w in words if re.fullmatch(r"\d{6,10}", w) and not _looks_like_date(w)]
         result.account_number = numbers[0] if numbers else None
     if result.currency is None:
-        result.currency = next((w for w in words if w in ("PLN", "EUR", "USD", "GBP")), None)
+        result.currency = next((w for w in words if w in CURRENCIES), None)
     if "IKZE" in words:
         result.account_type = "ikze"
     elif "IKE" in words:
@@ -302,6 +368,10 @@ def _read_ops(
     def cell(row: tuple, column: str) -> Any:
         index = columns.get(column)
         return row[index] if index is not None and index < len(row) else None
+
+    products = {str(cell(row, "product") or "").strip().upper() for row in rows[header_index + 1 :]} - {""}
+    if result.account_type is None and "product" in columns:
+        result.account_type = next((p.lower() for p in ("IKZE", "IKE") if products == {p}), None)
 
     seen: Counter[str] = Counter()
     unknown: Counter[str] = Counter()
@@ -324,6 +394,9 @@ def _read_ops(
             symbol = instrument
         elif symbol and instrument and instrument != symbol:
             result.names[symbol] = instrument
+        category = str(cell(row, "category") or "").strip().upper()
+        if symbol and category in ASSET_CLASSES:
+            result.asset_classes[symbol] = ASSET_CLASSES[category]
 
         kind = rules.get(raw_type) or classify(raw_type, comment)
         if kind == "other":
@@ -353,6 +426,7 @@ def _read_ops(
                 price=price,
                 amount=amount,
                 comment=comment,
+                position=_identifier(cell(row, "position")),
             )
         )
     for raw_type, count in unknown.items():

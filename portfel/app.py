@@ -19,7 +19,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__, limits, portfolio
 from .db import DEFAULT_SETTINGS, Database, get_settings, set_setting
-from .importer import AccountNeeded, FolderWatcher, import_file
+from .importer import AccountNeeded, FolderWatcher, import_file, unpack
 from .quotes import BENCHMARKS, QuoteUpdater, yahoo_symbol
 from .xtb import KINDS, TRADE, XtbFormatError, parse_number
 
@@ -149,15 +149,23 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
         content = file.file.read(MAX_UPLOAD + 1)
         if len(content) > MAX_UPLOAD:
             raise HTTPException(413, "Plik jest większy niż 30 MB.")
+        reports, failures = [], []
         try:
-            with db.connect() as conn:
-                report = import_file(conn, file.filename or "plik.xlsx", content, account_id)
+            files = unpack(file.filename or "plik.xlsx", content)
+            for name, data in files:
+                try:
+                    with db.connect() as conn:
+                        reports.append(import_file(conn, name, data, account_id))
+                except (AccountNeeded, XtbFormatError) as error:
+                    if len(files) == 1:
+                        raise
+                    failures.append(f"{name}: {error}")
         except AccountNeeded as error:
             raise HTTPException(409, str(error)) from error
         except XtbFormatError as error:
             raise HTTPException(422, str(error)) from error
         refresh()
-        return report
+        return {"reports": reports, "failures": failures}
 
     # Rachunki
 
