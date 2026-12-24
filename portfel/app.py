@@ -331,7 +331,7 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
         with db.connect() as conn:
             for key, value in body.items():
                 set_setting(conn, key, value.strip())
-        if "benchmark" in body or "stooq_key" in body:
+        if "benchmark" in body:
             refresh()
         return {"ok": True}
 

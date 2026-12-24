@@ -22,10 +22,10 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["portfel"]
+packages = ["portfel", "portfel.static"]
 
 [tool.setuptools.package-data]
-portfel = ["static/**/*"]
+"portfel.static" = ["*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

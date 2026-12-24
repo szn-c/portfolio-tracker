@@ -93,7 +93,6 @@ DEFAULT_SETTINGS = {
     "ikze_self_employed": "0",
     "ikze_tax_rate": "12",
     "watch_dir": "",
-    "stooq_key": "",
 }
 
 

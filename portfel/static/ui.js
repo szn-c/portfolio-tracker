@@ -132,6 +132,7 @@ const dim = () => ($('dim').hidden = $('menu').hidden && $('sheet').hidden);
 
 export function sheet(title, body, footer = []) {
   if ($('sheet').hidden) returnFocus = document.activeElement;
+  $('toast').hidden = true;
   closeMenu();
   const heading = h('h2', { id: 'sheet-title', tabindex: '-1' }, title);
   $('sheet').replaceChildren(

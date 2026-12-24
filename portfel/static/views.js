@@ -559,10 +559,7 @@ function settingsPanel(app) {
       h('div.form',
         h('label', 'Twoja stawka PIT', h('select', { onchange: save('ikze_tax_rate') }, [['12', '12%'], ['19', '19% (podatek liniowy)'], ['32', '32%']].map(([k, name]) => h('option', { value: k, selected: +k === +s.ikze_tax_rate }, name)))),
         h('label.check', h('input', { type: 'checkbox', checked: s.ikze_self_employed === '1', onchange: save('ikze_self_employed') }), h('span', 'Prowadzę działalność (wyższy limit IKZE)')))),
-    h('details', h('summary', 'Zapasowe źródło kursów i kopia danych'),
-      h('div.form',
-        h('label', 'Klucz Stooq', h('input', { value: s.stooq_key, autocomplete: 'off', onchange: save('stooq_key') }), h('small', 'Nieobowiązkowy. Używany tylko wtedy, gdy Yahoo nie zna symbolu.')),
-        h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'))));
+    h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'));
 }
 
 // Pierwsze uruchomienie

@@ -32,7 +32,7 @@ Okresy w plikach mogą się nakładać: powtórzone operacje są pomijane.
 | Dane | Źródło |
 |---|---|
 | Operacje | eksporty XTB, ewentualnie wpisy ręczne |
-| Kursy akcji i ETF-ów | Yahoo Finance, zapasowo Stooq (wymaga własnego klucza) |
+| Kursy akcji i ETF-ów | Yahoo Finance, a gdy nie zna symbolu, kurs wpisany ręcznie |
 | Kursy walut | średnie kursy NBP |
 
 Do internetu trafiają tylko symbole instrumentów, kody walut i zakres dat.
@@ -58,7 +58,7 @@ Pozycję lub operację można przytrzymać palcem albo kliknąć prawym przycisk
 ## Kopia danych
 
 Wszystko jest w folderze `dane`, którego Git nie wysyła. Kopię bazy pobierzesz w zakładce
-Dane, w sekcji „Zapasowe źródło kursów i kopia danych”.
+Dane, w sekcji Ustawienia.
 
 ## Dla programisty
 

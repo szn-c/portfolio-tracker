@@ -353,7 +353,7 @@ def _read_ops(
         )
     for raw_type, count in unknown.items():
         result.warnings.append(
-            f"Nieznany typ operacji {raw_type!r} (liczba wierszy: {count}). Wpływa na gotówkę; "
+            f"Nieznany typ operacji „{raw_type}” (liczba wierszy: {count}). Wpływa na gotówkę; "
             "rodzaj możesz przypisać w zakładce Operacje."
         )
 

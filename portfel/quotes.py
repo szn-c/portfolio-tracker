@@ -1,4 +1,4 @@
-"""Kursy z internetu: Yahoo Finance (akcje, ETF, indeksy), Stooq (zapas) i NBP (waluty).
+"""Kursy z internetu: Yahoo Finance (akcje, ETF-y) i NBP (waluty).
 
 Wysyłane są wyłącznie symbole instrumentów i zakres dat, nigdy dane o portfelu.
 """
@@ -125,26 +125,6 @@ def fetch_yahoo(client: httpx.Client, symbol: str, start: date) -> Quotes:
     raise QuoteError(f"Yahoo nie odpowiada: {describe(last)}")
 
 
-def fetch_stooq(client: httpx.Client, symbol: str, start: date, key: str) -> Quotes:
-    """Stooq wymaga klucza z https://stooq.pl/q/d/?s=cdr&get_apikey (od 2026 r.)."""
-    name, _, market = symbol.split("_")[0].lower().rpartition(".")
-    ticker = name if market == "pl" else f"{name}.{market}"
-    params = {"s": ticker, "i": "d", "d1": f"{start:%Y%m%d}", "d2": f"{date.today():%Y%m%d}", "apikey": key}
-    try:
-        response = client.get("https://stooq.pl/q/d/l/", params=params)
-        response.raise_for_status()
-    except httpx.HTTPError as error:
-        raise QuoteError(f"Stooq nie odpowiada: {describe(error)}") from error
-    closes = []
-    for line in response.text.splitlines()[1:]:
-        cells = line.split(",")
-        if len(cells) >= 5 and len(cells[0]) == 10:
-            closes.append((cells[0], float(cells[4])))
-    if not closes:
-        raise QuoteError("Stooq nie zwróciło notowań (limit, zły klucz lub nieznany symbol)")
-    return Quotes(closes, default_currency(symbol))
-
-
 def fetch_nbp(client: httpx.Client, currency: str, start: date) -> list[tuple[str, float]]:
     """Średnie kursy NBP z tabeli A. Jedno zapytanie obejmuje najwyżej 367 dni."""
     rates, today = [], date.today()
@@ -215,7 +195,7 @@ class QuoteUpdater:
                 start = date.fromisoformat(first[:10]) - timedelta(days=10)
                 for symbol in dict.fromkeys(symbols + [settings["benchmark"]]):
                     try:
-                        self._update_symbol(symbol, start, settings["stooq_key"])
+                        self._update_symbol(symbol, start)
                     except QuoteError as error:
                         errors.append(f"{symbol}: {error}")
                 errors += self._update_currencies(start)
@@ -226,7 +206,7 @@ class QuoteUpdater:
             }
             return self.status
 
-    def _update_symbol(self, symbol: str, start: date, stooq_key: str) -> None:
+    def _update_symbol(self, symbol: str, start: date) -> None:
         with self.db.connect() as conn:
             row = conn.execute("SELECT * FROM instruments WHERE symbol = ?", (symbol,)).fetchone()
             known = conn.execute(
@@ -242,15 +222,8 @@ class QuoteUpdater:
             if quotes.splits and since != start:
                 quotes = fetch_yahoo(self.client, ticker, start)  # split przelicza całą historię
         except QuoteError as error:
-            if stooq_key:
-                try:
-                    quotes = fetch_stooq(self.client, symbol, start, stooq_key)
-                except QuoteError as second:
-                    self._store_error(symbol, f"{error}. {second}")
-                    raise QuoteError(f"{error}. {second}") from second
-            else:
-                self._store_error(symbol, str(error))
-                raise
+            self._store_error(symbol, str(error))
+            raise
         with self.db.connect() as conn:
             store_quotes(conn, symbol, quotes)
 
