@@ -1,1 +1,77 @@
-# portfolio-tracker
+# Portfel
+
+Lokalny tracker portfela giełdowego dla rachunków XTB: IKE, IKZE i zwykłego.
+Działa na Twoim komputerze i otwiera się w przeglądarce. Nie ma konta ani chmury.
+
+## Uruchomienie
+
+Potrzebny jest [Python 3.11 lub nowszy](https://www.python.org/downloads/).
+
+| System | Co zrobić |
+|---|---|
+| Windows | kliknij dwukrotnie `start.bat` |
+| macOS, Linux | `./start.sh` |
+
+Pierwszy start trwa dłużej, bo instaluje biblioteki. Potem strona otwiera się sama pod
+adresem <http://127.0.0.1:8420>.
+
+Żeby najpierw obejrzeć program na zmyślonych danych: `start.bat --demo` lub `./start.sh --demo`.
+
+## Skąd biorą się dane
+
+XTB [wyłączyło swoje API 14 marca 2025](https://www.xtb.com/int/help-center/our-platforms-1/do-you-offer-api-1),
+więc program nie łączy się z rachunkiem bezpośrednio. Czyta eksporty z xStation:
+
+1. Wybierz rachunek i otwórz **Historia**, a w niej operacje gotówkowe.
+2. Ustaw okres od założenia rachunku i wyeksportuj raport do Excela.
+3. Zapisz plik w folderze `dane/import` albo przeciągnij go do okna programu.
+
+Folder jest sprawdzany co 15 sekund. W zakładce Dane możesz wskazać inny, np. Pobrane.
+Okresy w plikach mogą się nakładać: powtórzone operacje są pomijane.
+
+| Dane | Źródło |
+|---|---|
+| Operacje | eksporty XTB, ewentualnie wpisy ręczne |
+| Kursy akcji i ETF-ów | Yahoo Finance, zapasowo Stooq (wymaga własnego klucza) |
+| Kursy walut | średnie kursy NBP |
+
+Do internetu trafiają tylko symbole instrumentów, kody walut i zakres dat.
+
+## Co pokazuje
+
+- **Pulpit:** wartość na tle wpłat, zysk i jego składniki, skład portfela.
+- **Pozycje:** wartość, zysk i kurs każdej spółki oraz sprzedane pozycje rozliczone metodą FIFO.
+- **Wyniki:** stopa zwrotu (TWR), stopa roczna od wpłat (XIRR), zmienność, wskaźnik Sharpe'a,
+  największy spadek, porównanie z rynkiem, wyniki miesiąc po miesiącu.
+- **Operacje:** pełna historia z wyszukiwaniem, zmianą rodzaju i dodawaniem ręcznym.
+- **Dywidendy** i **IKE i IKZE** z wykorzystaniem rocznych limitów wpłat.
+
+Pozycję lub operację można przytrzymać palcem albo kliknąć prawym przyciskiem, żeby zobaczyć działania.
+
+## Ograniczenia
+
+- Wycena używa kursów zamknięcia i średnich kursów NBP, więc może się nieco różnić od xStation.
+- Otwarte pozycje CFD nie są wyceniane. Ich zamknięte wyniki wpływają na gotówkę i zysk.
+- To nie jest rozliczenie podatkowe: zysk nie jest liczony po kursach NBP z dnia poprzedzającego.
+- Limity IKE i IKZE są wpisane w `portfel/limits.py` do 2027 roku; kolejne lata trzeba dopisać.
+
+## Kopia danych
+
+Wszystko jest w folderze `dane`, którego Git nie wysyła. Kopię bazy pobierzesz w zakładce
+Dane, w sekcji „Zapasowe źródło kursów i kopia danych”.
+
+## Dla programisty
+
+```sh
+python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+.venv/bin/python -m pytest
+```
+
+| Plik | Rola |
+|---|---|
+| `portfel/xtb.py` | odczyt eksportów XTB |
+| `portfel/importer.py` | zapis do bazy, obserwowanie folderu |
+| `portfel/quotes.py` | kursy i waluty |
+| `portfel/engine.py` | pozycje, historia wartości, wskaźniki |
+| `portfel/app.py` | lokalne API |
+| `portfel/static/` | interfejs bez kroku budowania |

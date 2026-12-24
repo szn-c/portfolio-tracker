@@ -1,0 +1,576 @@
+import { api, closeSheet, fmt, h, holdable, icon, menu, menuButton, segmented, sheet, toast, tone, tonePct } from './ui.js';
+import { columnChart, legend, lineChart, tableButton } from './charts.js';
+
+const RANGES = [['1M', '1 mies.'], ['3M', '3 mies.'], ['YTD', 'Ten rok'], ['1R', '1 rok'], ['3L', '3 lata'], ['MAX', 'Całość']];
+const TYPES = { ike: 'IKE', ikze: 'IKZE', zwykly: 'Rachunek zwykły' };
+const colored = (value, text, tag = 'span') => h(`${tag}.num${tone(value) && `.${tone(value)}`}`, text);
+const coloredPct = (value, tag = 'span') => h(`${tag}.num${tonePct(value) && `.${tonePct(value)}`}`, fmt.dpct(value));
+const rangePicker = (app) => segmented('Okres', RANGES, app.range, app.setRange);
+const act = (work) => async (...args) => { try { await work(...args); } catch (error) { toast(error.message); } };
+const today = () => new Date().toLocaleDateString('sv-SE');
+
+// Pulpit
+
+export function pulpit(app) {
+  const { summary: s, series, metrics, positions } = app.data;
+  const lines = [
+    { name: 'Wartość', color: '--series-1', values: series.value, area: true },
+    { name: 'Wpłacone', color: '--text-3', values: series.deposits },
+  ];
+  const period = RANGES.find((r) => r[0] === app.range)[1].toLowerCase();
+  const day = s.last_day === app.data.today ? 'Dziś' : s.last_day ? fmt.day(s.last_day).replace(/ \d{4}$/, '') : '';
+  return [
+    ...problems(app),
+    h('section.hero', { 'aria-label': 'Wartość portfela' },
+      h('div.value', fmt.num(s.value, 0), h('small', ' zł')),
+      h('p', 'Zysk ', colored(s.profit, fmt.dzl(s.profit), 'b'), s.profit_pct !== null && [' (', coloredPct(s.profit_pct), ')'],
+        s.day_change !== null && [`. ${day} `, colored(s.day_change, fmt.dzl(s.day_change), 'b'), ' (', coloredPct(s.day_pct), ')'])),
+    rangePicker(app),
+    h('div.cols.two',
+      h('section.panel',
+        h('header', h('h2', 'Wartość i wpłaty'), tableButton('Wartość i wpłaty', series.days, lines, fmt.zl)),
+        legend(lines),
+        lineChart({
+          label: 'Wartość portfela i suma wpłat', days: series.days, series: lines, format: fmt.zl, axis: fmt.short, height: 300,
+          zero: app.range === 'MAX',
+          extra: (i) => [[null, fmt.dzl(series.value[i] - series.deposits[i]), 'Zysk']],
+        }),
+        app.range !== 'MAX' && h('p.muted', `Wynik za okres „${period}”: `, colored(metrics.profit, fmt.dzl(metrics.profit), 'b'))),
+      breakdown(s)),
+    h('div.cols.even', topPositions(app, positions), allocation(app)),
+  ];
+}
+
+function breakdown(s) {
+  const row = (name, value, always) => (always || Math.abs(value) >= 0.005) && h('div', h('dt', name), h('dd.num', always ? fmt.zl2(value) : fmt.dzl2(value)));
+  return h('section.panel', h('h2', 'Z czego składa się wartość'),
+    h('dl.sum',
+      row('Wpłacone', s.net_deposits, true),
+      row('Zysk na otwartych pozycjach', s.unrealised),
+      row('Zysk na sprzedanych', s.realised),
+      row('Dywidendy', s.dividends),
+      row('Odsetki', s.interest),
+      row('Podatki', s.taxes),
+      row('Opłaty', s.fees),
+      row('Inne', s.other),
+      row('Różnice kursowe od gotówki', s.fx),
+      h('div.total', h('dt', 'Wartość'), h('dd.num', fmt.zl2(s.value)))),
+    h('p.muted.small', `W tym gotówka: ${fmt.zl2(s.cash)}`));
+}
+
+function topPositions(app, positions) {
+  return h('section.panel',
+    h('header', h('h2', 'Największe pozycje'), h('button.btn.ghost', { type: 'button', onclick: () => app.go('pozycje') }, 'Wszystkie')),
+    positions.length ? positionRows(app, positions.slice(0, 5)) : h('p.muted', 'Na rachunku jest sama gotówka.'));
+}
+
+let splitBy = 'Pozycja';
+function allocation(app) {
+  const box = h('section.panel');
+  const draw = () => {
+    let rows = app.data.allocation[splitBy];
+    if (rows.length > 8) {
+      const rest = rows.slice(7);
+      rows = [...rows.slice(0, 7), { label: `Pozostałe (${rest.length})`, value: rest.reduce((a, r) => a + r.value, 0), share: rest.reduce((a, r) => a + r.share, 0) }];
+    }
+    const widest = Math.max(...rows.map((r) => r.share));
+    box.replaceChildren(h('h2', 'Skład portfela'),
+      segmented('Podział', Object.keys(app.data.allocation).map((k) => [k, k]), splitBy, (k) => { splitBy = k; draw(); }),
+      h('ul.bars', rows.map((r) => h('li', { title: fmt.zl2(r.value) },
+        h('span', r.label), h('span.num', fmt.pct(r.share), h('span.muted', `  ${fmt.zl(r.value)}`)),
+        h('i', { style: { width: `${(Math.max(r.share, 0) / widest) * 100}%` } })))));
+  };
+  draw();
+  return box;
+}
+
+function problems(app) {
+  const list = [];
+  const { positions, oversold } = app.data;
+  const missing = positions.filter((p) => !p.quoted);
+  const { quotes } = app.state;
+  if (oversold.length)
+    list.push([`Sprzedano więcej, niż wynika z historii: ${oversold.map((o) => `${o.symbol} (${fmt.qty(o.qty)} szt.)`).join(', ')}. Wczytaj eksport od założenia rachunku.`, 'Dane', () => app.go('dane')]);
+  if (missing.length && !quotes.running)
+    list.push([`Bez aktualnego kursu: ${missing.map((p) => p.symbol).join(', ')}. Liczę je po cenie ostatniej transakcji.`, 'Sprawdź', () => app.go('dane')]);
+  return list.map(([text, label, onclick]) => h('div.notice', h('p', text), h('button.btn', { type: 'button', onclick }, label)));
+}
+
+// Pozycje
+
+const positionMenu = (app, p) => (x, y) => menu(x, y, p.name, [
+  ['swap', 'Pokaż operacje', () => { opsFilter.q = p.symbol; app.go('operacje'); }],
+  ['plus', 'Dodaj operację', () => opForm(app, { symbol: p.symbol })],
+  ['pen', 'Wpisz kurs ręcznie', () => priceForm(app, p.symbol, p.currency)],
+  ['tag', 'Zmień źródło kursu', () => instrumentForm(app, p.symbol)],
+]);
+
+function positionRows(app, positions) {
+  return h('ul.rows', positions.map((p) => {
+    const open = positionMenu(app, p);
+    return holdable(h('li',
+      h('button.main', { type: 'button', onclick: () => positionSheet(app, p) }, h('b', p.name), h('small', `${p.symbol}, ${fmt.pct(p.share)} portfela`)),
+      h('div.end', h('b.num', fmt.zl(p.value)), h('small', coloredPct(p.gain_pct))),
+      menuButton(`Działania: ${p.name}`, open)), open);
+  }));
+}
+
+let sorting = ['value', -1];
+export function pozycje(app) {
+  const { positions, closed } = app.data;
+  const wide = matchMedia('(min-width: 1000px)').matches;
+  return [
+    ...problems(app),
+    h('section.panel',
+      h('header', h('h2', `Otwarte pozycje: ${positions.length}`),
+        h('button.btn', { type: 'button', onclick: () => opForm(app, {}) }, icon('plus'), 'Operacja')),
+      !positions.length ? h('p.muted', 'Nie masz teraz żadnych akcji ani ETF-ów na tym rachunku.') : wide ? positionTable(app, positions) : positionRows(app, positions)),
+    closed.length > 0 && h('section.panel',
+      h('h2', 'Sprzedane'),
+      h('ul.rows', closed.map((c) => h('li',
+        h('div.main', h('b', c.name), h('small', `${fmt.dayShort(c.closed)}, ${fmt.qty(c.qty)} szt.`)),
+        h('div'),
+        h('div.end', colored(c.gain, fmt.dzl2(c.gain), 'b'), h('small', coloredPct(c.gain_pct))))))),
+  ];
+}
+
+function positionTable(app, positions) {
+  const columns = [
+    ['name', 'Instrument'], ['value', 'Wartość'], ['share', 'Udział'], ['gain', 'Zysk'], ['day_pct', 'Ostatnia sesja'], ['price', 'Kurs'], ['qty', 'Sztuki'],
+  ];
+  const box = h('div.scroll');
+  const draw = () => {
+    const [key, way] = sorting;
+    const rows = [...positions].sort((a, b) => way * (key === 'name' ? a.name.localeCompare(b.name, 'pl') : (a[key] ?? -Infinity) - (b[key] ?? -Infinity)));
+    box.replaceChildren(h('table',
+      h('thead', h('tr', columns.map(([k, name]) =>
+        h('th', { 'aria-sort': k === key && (way > 0 ? 'ascending' : 'descending') },
+          h('button.sort', { type: 'button', onclick: () => { sorting = [k, k === key ? -way : k === 'name' ? 1 : -1]; draw(); } }, name, k === key && (way > 0 ? ' ↑' : ' ↓')))), h('th'))),
+      h('tbody', rows.map((p) => {
+        const open = positionMenu(app, p);
+        return holdable(h('tr',
+          h('td.wide', h('button.main', { type: 'button', style: { textAlign: 'left', minHeight: '44px' }, onclick: () => positionSheet(app, p) }, h('b', p.name), h('small.muted', p.symbol))),
+          h('td', h('b', fmt.zl(p.value))),
+          h('td', fmt.pct(p.share)),
+          h('td', colored(p.gain, fmt.dzl(p.gain)), h('small', coloredPct(p.gain_pct))),
+          h('td', p.day_pct === null ? '–' : coloredPct(p.day_pct)),
+          h('td', p.quoted ? `${fmt.num(p.price)} ${p.currency}` : h('span.tag.warn', 'brak kursu')),
+          h('td', fmt.qty(p.qty)),
+          h('td', menuButton(`Działania: ${p.name}`, open))), open);
+      }))));
+  };
+  draw();
+  return box;
+}
+
+function positionSheet(app, p) {
+  const row = (name, value) => h('div', h('dt', name), h('dd.num', value));
+  sheet(p.name, [
+    h('div', h('div.big.num', fmt.zl2(p.value)), h('p', 'Zysk ', colored(p.gain, fmt.dzl2(p.gain), 'b'), ' (', coloredPct(p.gain_pct), ')')),
+    !p.quoted && h('p.notice', p.error ? `Nie mam kursu. ${p.error}.` : 'Nie mam jeszcze kursu, liczę po cenie ostatniej transakcji.'),
+    h('dl.sum',
+      row('Sztuki', fmt.qty(p.qty)),
+      row('Kurs', p.quoted ? `${fmt.num(p.price)} ${p.currency}` : '–'),
+      p.quoted && row('Kurs z dnia', fmt.dayShort(p.price_day)),
+      row('Średni koszt sztuki', fmt.zl2(p.avg_price_pln)),
+      row('Koszt zakupu', fmt.zl2(p.cost)),
+      row('Udział w portfelu', fmt.pct(p.share)),
+      p.day_change !== null && row('Ostatnia sesja', colored(p.day_change, `${fmt.dzl2(p.day_change)} (${fmt.dpct(p.day_pct)})`)),
+      p.dividends !== 0 && row('Dywidendy po podatku', fmt.dzl2(p.dividends)),
+      p.realised !== 0 && row('Zysk ze sprzedanych sztuk', fmt.dzl2(p.realised)),
+      app.scope === 'all' && p.accounts.length > 0 && row('Rachunki', p.accounts.map((a) => (p.accounts.length > 1 ? `${a.name}: ${fmt.qty(a.qty)}` : a.name)).join(', '))),
+  ], [
+    h('button.btn', { type: 'button', onclick: () => { closeSheet(); opsFilter.q = p.symbol; app.go('operacje'); } }, 'Pokaż operacje'),
+  ]);
+}
+
+// Wyniki
+
+export function wyniki(app) {
+  const { metrics: m, series, benchmark: b, periods } = app.data;
+  const lines = [{ name: 'Portfel', color: '--series-1', values: series.twr }];
+  if (series.benchmark) lines.push({ name: b.name, color: '--series-2', values: series.benchmark });
+  const same = app.range === 'MAX' && b.same_flows_value ? app.data.summary.value - b.same_flows_value : null;
+  const stat = (name, value, text) =>
+    h('button', { type: 'button', onclick: () => sheet(name, h('p', text)) }, h('span', name), h('b', value));
+  return [
+    rangePicker(app),
+    h('section.stats', { 'aria-label': 'Wskaźniki' },
+      stat('Stopa zwrotu', coloredPct(m.twr), 'Wynik samych inwestycji, bez wpływu tego, kiedy i ile wpłacasz (TWR). Tę liczbę porównuj z indeksami i funduszami.'),
+      stat('Rocznie od wpłat', m.xirr === null ? '–' : coloredPct(m.xirr), `Średnia roczna stopa, jaką zarobiły Twoje pieniądze, z uwzględnieniem dat i kwot wpłat (XIRR).${m.days < 365 ? ' Okres jest krótszy niż rok, więc wynik przeliczony na rok może być mylący.' : ''}`),
+      stat('Zysk', colored(m.profit, fmt.dzl(m.profit)), 'Zmiana wartości w wybranym okresie po odjęciu wpłat i dodaniu wypłat.'),
+      stat('Największy spadek', fmt.pct(m.max_drawdown), m.max_drawdown_to ? `Najgłębszy spadek od szczytu do dołka: od ${fmt.day(m.max_drawdown_from)} do ${fmt.day(m.max_drawdown_to)}. Teraz portfel jest ${fmt.pct(-m.current_drawdown)} poniżej ostatniego szczytu.` : 'W tym okresie portfel nie spadł poniżej punktu startu.'),
+      stat('Zmienność', m.volatility === null ? '–' : fmt.pct(m.volatility), 'Jak mocno wahają się dzienne wyniki, w skali roku. Szerokie indeksy akcji mają zwykle kilkanaście procent. Potrzeba co najmniej 60 sesji.'),
+      stat('Wskaźnik Sharpe’a', m.sharpe === null ? '–' : fmt.num(m.sharpe), `Zysk ponad stopę wolną od ryzyka (${fmt.num(+app.state.settings.risk_free, 1)}%) podzielony przez zmienność. Im wyżej, tym lepiej opłacone ryzyko; poniżej zera bezpieczna lokata dałaby więcej.`)),
+    h('section.panel',
+      h('header', h('h2', 'Portfel na tle rynku'), tableButton('Portfel na tle rynku', series.days, lines, fmt.dpct)),
+      lines.length > 1 && legend(lines),
+      lineChart({ label: 'Stopa zwrotu portfela i benchmarku', days: series.days, series: lines, format: fmt.dpct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 280, zero: true }),
+      !series.benchmark ? h('p.muted', `Brak notowań dla porównania (${b.symbol}).`)
+        : same !== null && h('p', 'Te same wpłaty ulokowane w ', h('b', b.symbol), ' byłyby dziś warte ', h('b.num', fmt.zl(b.same_flows_value)), ', czyli o ', h('b.num', fmt.zl(Math.abs(same))), same >= 0 ? ' mniej niż portfel.' : ' więcej niż portfel.')),
+    h('div.cols.even',
+      h('section.panel',
+        h('header', h('h2', 'Spadek od szczytu'), tableButton('Spadek od szczytu', series.days, [{ name: 'Spadek', values: series.drawdown }], fmt.pct)),
+        lineChart({ label: 'Spadek od ostatniego szczytu', days: series.days, series: [{ name: 'Poniżej szczytu', color: '--series-1', values: series.drawdown, area: true }], format: fmt.pct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 200, zero: true })),
+      yearly(periods)),
+    monthly(periods),
+  ];
+}
+
+function yearly(periods) {
+  const rows = Object.entries(periods.years).reverse();
+  return h('section.panel', h('h2', 'Rok po roku'),
+    h('dl.sum', rows.map(([year, value]) => h('div', h('dt', year), h('dd', coloredPct(value))))));
+}
+
+function monthly({ months, years }) {
+  const names = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
+  const strongest = Math.max(0.02, ...Object.values(months).map(Math.abs));
+  const cell = (value) => {
+    if (value === undefined) return h('td', '');
+    const weight = 8 + Math.round((Math.abs(value) / strongest) * 42);
+    const flat = Math.abs(value) < 0.0005;
+    return h('td', { style: { background: flat ? 'var(--raised)' : `color-mix(in srgb, ${value > 0 ? '#059669' : '#be123c'} ${weight}%, var(--raised))` } }, fmt.dpct(value).replace(/\s?%/, ''));
+  };
+  return h('section.panel', h('h2', 'Miesiąc po miesiącu, w procentach'),
+    h('div.scroll', h('table.heat',
+      h('thead', h('tr', h('th', 'Rok'), names.map((n) => h('th', n)), h('th', 'Cały rok'))),
+      h('tbody', Object.keys(years).reverse().map((year) => h('tr', h('th', year),
+        names.map((_, i) => cell(months[`${year}-${String(i + 1).padStart(2, '0')}`])),
+        h('td.year', coloredPct(years[year]))))))));
+}
+
+// Dywidendy
+
+export function dywidendy(app) {
+  const { months, symbols } = app.data.dividends;
+  const keys = Object.keys(months);
+  if (!keys.length) return h('section.panel', h('h2', 'Dywidendy'), h('p.muted', 'Na tym rachunku nie było jeszcze dywidend. Pojawią się tu po wczytaniu eksportu, w którym są.'));
+  const perYear = {};
+  for (const [month, value] of Object.entries(months)) perYear[month.slice(0, 4)] = (perYear[month.slice(0, 4)] || 0) + value;
+  const first = +keys[0].slice(0, 4), last = +app.data.today.slice(0, 4);
+  const years = Array.from({ length: last - first + 1 }, (_, i) => String(first + i));
+  const monthly = years.length <= 3;
+  const now = app.data.today.slice(0, 7);
+  const bars = monthly
+    ? years.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`)).filter((m) => m >= keys[0] && m <= now)
+      .map((m) => ({ label: m.endsWith('-01') ? m.slice(0, 4) : new Date(`${m}-15`).toLocaleDateString('pl-PL', { month: 'short' }), title: fmt.month(m), value: months[m] || 0 }))
+    : years.map((y) => ({ label: y, title: y, value: perYear[y] || 0 }));
+  const cutoff = `${+now.slice(0, 4) - 1}${now.slice(4)}`;
+  const recent = Object.entries(months).filter(([m]) => m > cutoff).reduce((a, [, v]) => a + v, 0);
+  const total = Object.values(months).reduce((a, v) => a + v, 0);
+  return [
+    h('section.hero', h('div.value', fmt.num(recent, 0), h('small', ' zł')), h('p', 'Dywidendy po podatku z ostatnich 12 miesięcy. Od początku: ', h('b.num', fmt.zl(total)))),
+    h('section.panel',
+      h('header', h('h2', monthly ? 'Wypłaty miesiąc po miesiącu' : 'Wypłaty rok po roku'),
+        h('button.btn.icon.ghost', { type: 'button', 'aria-label': 'Wypłaty: pokaż tabelę', title: 'Pokaż tabelę', onclick: () => sheet('Dywidendy po podatku', h('dl.sum', [...keys].reverse().map((m) => h('div', h('dt', fmt.month(m)), h('dd.num', fmt.zl2(months[m])))))) }, icon('table'))),
+      columnChart({ label: 'Dywidendy po podatku', bars, format: fmt.zl2 })),
+    h('div.cols.even',
+      h('section.panel', h('h2', 'Według spółek'),
+        h('ul.rows', symbols.map((r) => h('li',
+          h('div.main', h('b', r.name), h('small', `Wypłaty: ${r.count}${r.last ? `, ostatnia ${fmt.dayShort(r.last)}` : ''}`)), h('div'),
+          h('div.end', h('b.num', fmt.zl2(r.gross + r.tax)), r.tax ? h('small.muted', `podatek ${fmt.zl2(-r.tax)}`) : null))))),
+      h('section.panel', h('h2', 'Rok po roku'),
+        h('dl.sum', [...years].reverse().map((y) => h('div', h('dt', y), h('dd.num', fmt.zl2(perYear[y] || 0))))))),
+  ];
+}
+
+// IKE i IKZE
+
+export async function limity(app) {
+  const data = await api('limits');
+  const { year, days_left: left } = data;
+  const card = (kind) => {
+    const { accounts, years, next_limit: next } = data.kinds[kind];
+    const name = TYPES[kind], now = years.find((y) => y.year === year);
+    if (!accounts.length) return h('section.panel', h('h2', name), h('p.muted', `Nie masz tu rachunku ${name}. Jeśli eksport trafił na rachunek zwykły, zmień jego rodzaj w zakładce Dane.`),
+      h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => app.go('dane') }, 'Otwórz Dane'));
+    const free = now.limit === null ? null : Math.max(0, now.limit - now.paid);
+    const over = now.limit !== null && now.paid > now.limit + 0.005;
+    return h('section.panel',
+      h('h2', `${name} w ${year} roku`),
+      free === null ? h('p', `Wpłacono ${fmt.zl2(now.paid)}. Nie znam limitu na ${year} rok.`) : [
+        h('div', h('div.big.num', free ? fmt.zl2(free) : 'Limit wykorzystany'),
+          h('p.muted', over ? `Wpłaty przekraczają limit o ${fmt.zl2(now.paid - now.limit)}.` : free ? `możesz jeszcze wpłacić. ${left === 0 ? 'Dziś ostatni dzień roku.' : `Do końca roku: ${left} dni.`}` : `Nowy limit od 1 stycznia ${year + 1}.`)),
+        h(`div.meter${free ? '' : '.full'}`, { role: 'meter', 'aria-label': `Wykorzystanie limitu ${name}`, 'aria-valuemin': 0, 'aria-valuemax': now.limit, 'aria-valuenow': Math.min(now.paid, now.limit) },
+          h('i', { style: { width: `${Math.min(100, (now.paid / now.limit) * 100)}%` } })),
+        h('dl.sum',
+          h('div', h('dt', 'Wpłacono'), h('dd.num', fmt.zl2(now.paid))),
+          h('div', h('dt', `Limit na ${year}`), h('dd.num', fmt.zl2(now.limit))),
+          next !== null && h('div', h('dt', `Limit na ${year + 1}`), h('dd.num', fmt.zl2(next))),
+          kind === 'ikze' && h('div', h('dt', `Ulga w PIT za ${year} (stawka ${fmt.num(data.tax_rate, 0)}%)`), h('dd.num', `ok. ${fmt.zl(Math.min(now.paid, now.limit) * data.tax_rate / 100)}`)))],
+      years.length > 1 && h('details', h('summary', 'Poprzednie lata'),
+        h('dl.sum', years.filter((y) => y.year !== year).map((y) => h('div', h('dt', y.year), h('dd.num', `${fmt.zl(y.paid)} z ${fmt.zl(y.limit)}`))))));
+  };
+  return [
+    h('div.cols.even', card('ike'), card('ikze')),
+    h('p.muted.small', 'Liczę wpłaty i przelewy przychodzące na rachunek. Przeniesienie środków z innej instytucji nie zużywa limitu: oznacz je w Operacjach jako „Przeniesienie z innej instytucji”.'),
+  ];
+}
+
+// Operacje
+
+export const opsFilter = { q: '', kind: '', shown: 100 };
+export async function operacje(app) {
+  const { kinds } = app.state;
+  if (!app.state.accounts.length) return welcome(app);
+  const list = h('section.panel');
+  const load = act(async () => {
+    const query = new URLSearchParams({ scope: app.scope, q: opsFilter.q, kind: opsFilter.kind, limit: opsFilter.shown });
+    const { total, rows } = await api(`ops?${query}`);
+    list.replaceChildren(
+      h('header', h('h2', `Operacje: ${total}`), h('button.btn.primary', { type: 'button', onclick: () => opForm(app, {}) }, icon('plus'), 'Dodaj')),
+      total ? h('ul.rows', rows.map((o) => opRow(app, o, load))) : h('p.muted', opsFilter.q || opsFilter.kind ? 'Żadna operacja nie pasuje do filtrów.' : 'Nie ma jeszcze operacji.'),
+      ...(total > rows.length ? [h('button.btn', { type: 'button', onclick: () => { opsFilter.shown += 200; load(); } }, `Pokaż więcej (zostało ${total - rows.length})`)] : []));
+  });
+  let wait;
+  await load();
+  return [
+    h('div.filter',
+      h('input', { type: 'search', placeholder: 'Szukaj spółki lub komentarza', 'aria-label': 'Szukaj', value: opsFilter.q, oninput: (e) => { opsFilter.q = e.target.value.trim(); clearTimeout(wait); wait = setTimeout(load, 200); } }),
+      h('select', { 'aria-label': 'Rodzaj operacji', value: opsFilter.kind, onchange: (e) => { opsFilter.kind = e.target.value; load(); } },
+        h('option', { value: '' }, 'Wszystkie'), Object.entries(kinds).map(([k, name]) => h('option', { value: k, selected: k === opsFilter.kind }, name)))),
+    list,
+  ];
+}
+
+function opRow(app, o, reload) {
+  const title = o.name || o.symbol || o.comment || o.raw_type;
+  const kind = app.state.kinds[o.kind];
+  const money = (v) => `${fmt.num(v)} ${o.currency === 'PLN' ? 'zł' : o.currency}`;
+  const open = (x, y) => menu(x, y, `${kind}, ${fmt.dayShort(o.ts)}`, [
+    ['tag', 'Zmień rodzaj', () => kindForm(app, o)],
+    o.source === 'reczna' && ['trash', 'Usuń', act(async () => { await api(`ops/${o.id}`, { method: 'DELETE' }); toast('Usunięto operację.'); reload(); })],
+  ]);
+  const detail = [kind, fmt.dayShort(o.ts), o.qty && `${fmt.qty(o.qty)} szt.`].filter(Boolean).join(', ');
+  return holdable(h('li',
+    h('button.main', { type: 'button', onclick: () => sheet(title, h('dl.sum',
+      [['Rodzaj', kind], ['Nazwa w XTB', o.raw_type], ['Data', o.ts.slice(0, 16)], ['Rachunek', o.account], ['Symbol', o.symbol], ['Sztuki', o.qty && fmt.qty(o.qty)], ['Cena', o.price && fmt.num(o.price)], ['Kwota', money(o.amount)], ['Komentarz', o.comment]]
+        .filter(([, v]) => v).map(([k, v]) => h('div', h('dt', k), h('dd', v)))),
+      [h('button.btn', { type: 'button', onclick: () => kindForm(app, o) }, 'Zmień rodzaj')]) },
+    h('b', title), h('small', detail)),
+    h('div.end', h('b.num', money(o.amount)), o.kind === 'other' && h('small', h('span.tag.warn', 'nieznana'))),
+    menuButton(`Działania: ${detail}`, open)), open);
+}
+
+function kindForm(app, o) {
+  const select = h('select', Object.entries(app.state.kinds).map(([k, name]) => h('option', { value: k, selected: k === o.kind }, name)));
+  const all = h('input', { type: 'checkbox' });
+  const save = act(async () => {
+    const { changed } = await api(`ops/${o.id}/kind`, { method: 'PUT', body: { kind: select.value, whole_type: all.checked } });
+    closeSheet(); toast(changed > 1 ? `Zmieniono operacje: ${changed}.` : 'Zmieniono rodzaj operacji.'); app.reload();
+  });
+  sheet('Zmień rodzaj', [h('label', 'Rodzaj operacji', select),
+    o.source === 'xtb' && h('label.check', all, h('span', `Wszystkie operacje, które XTB nazywa „${o.raw_type}”, także w przyszłych plikach`))],
+  [h('button.btn.primary', { type: 'button', onclick: save }, 'Zmień rodzaj')]);
+}
+
+function opForm(app, preset) {
+  const { accounts, kinds } = app.state;
+  if (!accounts.length) return accountForm(app, null);
+  const f = {
+    account_id: h('select', accounts.map((a) => h('option', { value: a.id, selected: String(a.id) === app.scope }, a.name))),
+    kind: h('select', Object.entries(kinds).map(([k, name]) => h('option', { value: k, selected: k === 'buy' }, name))),
+    day: h('input', { type: 'date', value: today(), max: today() }),
+    symbol: h('input', { value: preset.symbol || '', placeholder: 'Np. CDR.PL', autocapitalize: 'characters', autocomplete: 'off' }),
+    qty: h('input', { inputmode: 'decimal', placeholder: '0' }),
+    amount: h('input', { inputmode: 'decimal', placeholder: '0,00' }),
+    comment: h('input', { maxlength: 300 }),
+  };
+  const symbolField = h('label', 'Symbol', f.symbol), qtyField = h('label', 'Liczba sztuk', f.qty);
+  const adapt = () => {
+    qtyField.hidden = !['buy', 'sell', 'shares'].includes(f.kind.value);
+    symbolField.hidden = qtyField.hidden && !['dividend', 'tax', 'result'].includes(f.kind.value);
+  };
+  f.kind.addEventListener('change', adapt);
+  adapt();
+  const read = (input) => { const v = input.value.replace(/\s/g, '').replace(',', '.'); return v === '' ? null : Number(v); };
+  const save = act(async () => {
+    const qty = qtyField.hidden ? null : read(f.qty), amount = read(f.amount) ?? 0;
+    if (Number.isNaN(qty) || Number.isNaN(amount)) throw new Error('Liczby wpisz cyframi, np. 1234,56.');
+    await api('ops', { method: 'POST', body: { account_id: +f.account_id.value, kind: f.kind.value, day: f.day.value, symbol: symbolField.hidden ? null : f.symbol.value || null, qty, amount, comment: f.comment.value } });
+    closeSheet(); toast('Dodano operację.'); app.reload();
+  });
+  sheet('Dodaj operację', h('div.form',
+    h('div.pair', h('label', 'Rodzaj', f.kind), h('label', 'Data', f.day)),
+    h('label', 'Rachunek', f.account_id), symbolField, qtyField,
+    h('label', 'Kwota w walucie rachunku', f.amount, h('small', 'Z prowizją. Znak ustawiam sam; minus wpisz tylko przy przelewie wychodzącym i korektach.')),
+    h('label', 'Komentarz', f.comment)),
+  [h('button.btn.primary', { type: 'button', onclick: save }, 'Dodaj operację')]);
+}
+
+// Dane
+
+export async function dane(app) {
+  const { state } = app;
+  const instruments = await api('instruments');
+  const broken = instruments.filter((i) => i.error || !i.last_day);
+  return [
+    h('div.cols.even',
+      h('section.panel', h('h2', 'Wczytaj eksport z XTB'), dropZone(app), exportSteps(), h('p.muted.small', 'Możesz wczytywać pliki z nakładającymi się okresami. Powtórzone operacje pomijam.')),
+      h('section.panel', h('h2', 'Folder, który sam się wczytuje'),
+        h('p', 'Zapisz eksport w tym folderze, a nowe operacje pojawią się tu w ciągu pół minuty:'),
+        h('p', h('code', state.watch_dir)),
+        h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => folderForm(app) }, 'Zmień folder'))),
+    h('section.panel',
+      h('header', h('h2', 'Rachunki'), h('button.btn', { type: 'button', onclick: () => accountForm(app, null) }, icon('plus'), 'Rachunek')),
+      state.accounts.length ? h('ul.rows', state.accounts.map((a) => h('li',
+        h('button.main', { type: 'button', onclick: () => accountForm(app, a) }, h('b', a.name), h('small', [a.name !== TYPES[a.type] && TYPES[a.type], a.number, a.currency].filter(Boolean).join(', '))),
+        h('div.end', h('b.num', a.ops), h('small.muted', a.last ? `do ${fmt.dayShort(a.last)}` : 'operacji')),
+        h('button.btn.icon.ghost', { type: 'button', 'aria-label': `Edytuj rachunek ${a.name}`, onclick: () => accountForm(app, a) }, icon('pen')))))
+        : h('p.muted', 'Rachunek powstanie sam po wczytaniu pierwszego pliku.')),
+    broken.length > 0 && h('section.panel', h('h2', 'Instrumenty bez kursu'),
+      h('ul.rows', broken.map((i) => h('li',
+        h('button.main', { type: 'button', onclick: () => instrumentForm(app, i.symbol) }, h('b', i.symbol), h('small', i.error || (state.quotes.running ? 'Pobieram…' : 'Jeszcze nie pobrano'))), h('div'),
+        h('button.btn', { type: 'button', onclick: () => instrumentForm(app, i.symbol) }, 'Popraw'))))),
+    state.quotes.errors.length > 0 && h('section.panel', h('h2', 'Ostatnie pobieranie kursów'), h('ul.warns', state.quotes.errors.map((e) => h('li', e)))),
+    settingsPanel(app),
+    state.imports.length > 0 && h('section.panel', h('h2', 'Wczytane pliki'), state.imports.map((i) => importRow(i))),
+  ];
+}
+
+function importRow(entry) {
+  const { report: r } = entry;
+  const label = { ok: `nowe: ${r.added}`, pominiety: 'pominięty', rachunek: 'wskaż rachunek' }[entry.status];
+  const summary = [h('span', entry.file_name), h(`span.tag${r.warnings?.length ? '.warn' : ''}`, label)];
+  return h('details', h('summary', summary),
+    h('p.muted.small', [`Wczytano ${fmt.day(entry.imported_at)}`, r.account && `rachunek ${r.account}`, r.skipped > 0 && `powtórzone operacje: ${r.skipped}`, r.from && `operacje od ${fmt.dayShort(r.from)} do ${fmt.dayShort(r.to)}`].filter(Boolean).join(', ')),
+    r.warnings?.length > 0 && h('ul.warns', r.warnings.map((w) => h('li', w))));
+}
+
+const exportSteps = () => h('ol.steps',
+  h('li', h('span', 'W xStation wybierz rachunek (IKE, IKZE lub zwykły) i otwórz Historię.')),
+  h('li', h('span', 'Przejdź do operacji gotówkowych i ustaw okres od założenia rachunku.')),
+  h('li', h('span', 'Wyeksportuj raport do Excela. Powtórz dla każdego rachunku.')));
+
+function dropZone(app) {
+  const input = h('input', { type: 'file', accept: '.xlsx,.csv', multiple: true, hidden: true, onchange: () => upload(app, [...input.files]) });
+  const zone = h('div.drop',
+    h('p', 'Przeciągnij tu pliki z xStation albo wybierz je z dysku.'),
+    h('button.btn.primary', { type: 'button', onclick: () => input.click() }, 'Wybierz pliki'), input);
+  zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+  zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); upload(app, [...e.dataTransfer.files]); });
+  return zone;
+}
+
+async function upload(app, files, accountId) {
+  const reports = [], failures = [];
+  for (const file of files) {
+    const body = new FormData();
+    body.append('file', file);
+    if (accountId) body.append('account_id', accountId);
+    try {
+      reports.push(await api('import', { method: 'POST', body }));
+    } catch (error) {
+      if (error.status === 409 && !accountId) { await app.reload(); return chooseAccount(app, file, error.message); }
+      failures.push(`${file.name}: ${error.message}`);
+    }
+  }
+  await app.reload();
+  const warnings = reports.flatMap((r) => r.warnings);
+  if (!warnings.length && !failures.length) {
+    const added = reports.reduce((sum, r) => sum + r.added, 0);
+    return toast(added ? `Wczytano nowe operacje: ${added}.` : 'Wszystkie operacje z pliku już tu są.');
+  }
+  sheet('Wynik wczytywania', [
+    ...reports.map((r) => h('div', h('h3', r.file), h('p', `${r.account}: nowe operacje ${r.added}, powtórzone ${r.skipped}.`), r.warnings.length > 0 && h('ul.warns', r.warnings.map((w) => h('li', w))))),
+    failures.length > 0 && h('div', h('h3', 'Nie wczytano'), h('ul.warns', failures.map((f) => h('li', f)))),
+  ]);
+}
+
+function chooseAccount(app, file, message) {
+  const { accounts } = app.state;
+  sheet('Z którego rachunku jest ten plik?', [h('p', `${file.name}. ${message}`),
+    h('div.form', accounts.map((a) => h('button.btn', { type: 'button', onclick: () => { closeSheet(); upload(app, [file], a.id); } }, a.name))),
+    h('button.btn', { type: 'button', onclick: () => accountForm(app, null, (id) => upload(app, [file], id)) }, icon('plus'), 'Nowy rachunek')]);
+}
+
+function accountForm(app, account, then) {
+  const name = h('input', { value: account?.name || '', placeholder: 'Np. Moje IKE', maxlength: 60 });
+  const type = h('select', Object.entries(TYPES).map(([k, text]) => h('option', { value: k, selected: k === (account?.type || 'zwykly') }, text)));
+  const number = h('input', { value: account?.number || '', inputmode: 'numeric', disabled: !!account });
+  const currency = h('select', { disabled: !!account }, ['PLN', 'EUR', 'USD', 'GBP'].map((c) => h('option', { value: c, selected: c === (account?.currency || 'PLN') }, c)));
+  const save = act(async () => {
+    const body = { name: name.value.trim() || TYPES[type.value], type: type.value, number: number.value.trim() || null, currency: currency.value };
+    const result = await api(account ? `accounts/${account.id}` : 'accounts', { method: account ? 'PUT' : 'POST', body });
+    closeSheet();
+    if (then) return then(result.id);
+    toast(account ? 'Zapisano rachunek.' : 'Dodano rachunek.');
+    app.reload();
+  });
+  const remove = () => sheet(`Usunąć rachunek ${account.name}?`, h('p', `Zniknie rachunek i jego operacje (${account.ops}). Możesz je odzyskać, wczytując ponownie eksport z XTB; operacje dodane ręcznie przepadną.`), [
+    h('button.btn', { type: 'button', onclick: closeSheet }, 'Zostaw'),
+    h('button.btn.danger', { type: 'button', onclick: act(async () => { await api(`accounts/${account.id}`, { method: 'DELETE' }); closeSheet(); toast('Usunięto rachunek.'); app.reload(); }) }, 'Usuń rachunek'),
+  ]);
+  sheet(account ? 'Rachunek' : 'Nowy rachunek', h('div.form', h('label', 'Nazwa', name), h('label', 'Rodzaj', type),
+    h('div.pair', h('label', 'Numer w XTB', number), h('label', 'Waluta', currency))),
+  [account && h('button.btn', { type: 'button', onclick: remove }, 'Usuń…'), h('button.btn.primary', { type: 'button', onclick: save }, account ? 'Zapisz rachunek' : 'Dodaj rachunek')].filter(Boolean));
+}
+
+function instrumentForm(app, symbol) {
+  const quote = h('input', { placeholder: 'Np. CDR.WA', autocapitalize: 'characters', autocomplete: 'off' });
+  const hint = h('small', '');
+  api('instruments').then((all) => {
+    const i = all.find((x) => x.symbol === symbol);
+    quote.value = i?.quote_symbol || '';
+    hint.textContent = `Puste pole oznacza domyślny symbol ${i?.default_quote}. Właściwy znajdziesz w wyszukiwarce finance.yahoo.com.`;
+  });
+  sheet(symbol, [h('label', 'Symbol na Yahoo Finance', quote, hint),
+    h('button.btn', { type: 'button', onclick: () => priceForm(app, symbol) }, 'Wpisz kurs ręcznie')],
+  [h('button.btn.primary', { type: 'button', onclick: act(async () => {
+    await api(`instruments/${encodeURIComponent(symbol)}`, { method: 'PUT', body: { quote_symbol: quote.value.trim() || null } });
+    closeSheet(); toast('Zapisano. Pobieram kursy.'); app.reload();
+  }) }, 'Zapisz symbol')]);
+}
+
+function priceForm(app, symbol, currency) {
+  const day = h('input', { type: 'date', value: today(), max: today() }), close = h('input', { inputmode: 'decimal', placeholder: '0,00' });
+  sheet(`Kurs ${symbol}`, h('div.form', h('div.pair', h('label', 'Dzień', day), h('label', `Kurs${currency ? ` w ${currency}` : ' w walucie notowań'}`, close))),
+    [h('button.btn.primary', { type: 'button', onclick: act(async () => {
+      const value = Number(close.value.replace(/\s/g, '').replace(',', '.'));
+      if (!(value > 0)) throw new Error('Kurs musi być liczbą większą od zera.');
+      await api(`instruments/${encodeURIComponent(symbol)}/price`, { method: 'POST', body: { day: day.value, close: value } });
+      closeSheet(); toast('Zapisano kurs.'); app.reload();
+    }) }, 'Zapisz kurs')]);
+}
+
+function folderForm(app) {
+  const input = h('input', { value: app.state.settings.watch_dir, placeholder: 'Np. C:\\Users\\Ja\\Downloads' });
+  sheet('Folder z eksportami', h('label', 'Pełna ścieżka na tym komputerze', input, h('small', 'Może to być folder Pobrane. Inne pliki Excela pomijam. Puste pole przywraca folder domyślny.')),
+    [h('button.btn.primary', { type: 'button', onclick: act(async () => { await api('settings', { method: 'PUT', body: { watch_dir: input.value.trim() } }); closeSheet(); toast('Zapisano folder.'); app.reload(); }) }, 'Zapisz folder')]);
+}
+
+function settingsPanel(app) {
+  const { settings: s, benchmarks } = app.state;
+  const save = (key) => act(async (event) => {
+    const value = event.target.type === 'checkbox' ? (event.target.checked ? '1' : '0') : event.target.value;
+    await api('settings', { method: 'PUT', body: { [key]: value } });
+    s[key] = value;
+    toast('Zapisano ustawienie.');
+  });
+  const known = s.benchmark in benchmarks;
+  const options = Object.entries(known ? benchmarks : { ...benchmarks, [s.benchmark]: s.benchmark });
+  return h('section.panel', h('h2', 'Ustawienia'),
+    h('div.cols.even',
+      h('div.form',
+        h('label', 'Porównuj portfel z', h('select', { onchange: save('benchmark') }, options.map(([k, name]) => h('option', { value: k, selected: k === s.benchmark }, name)))),
+        h('label', 'Stopa wolna od ryzyka, %', h('input', { inputmode: 'decimal', value: s.risk_free.replace('.', ','), onchange: save('risk_free') }), h('small', 'Do wskaźnika Sharpe’a. Wpisz np. oprocentowanie lokaty.'))),
+      h('div.form',
+        h('label', 'Twoja stawka PIT', h('select', { onchange: save('ikze_tax_rate') }, [['12', '12%'], ['19', '19% (podatek liniowy)'], ['32', '32%']].map(([k, name]) => h('option', { value: k, selected: +k === +s.ikze_tax_rate }, name)))),
+        h('label.check', h('input', { type: 'checkbox', checked: s.ikze_self_employed === '1', onchange: save('ikze_self_employed') }), h('span', 'Prowadzę działalność (wyższy limit IKZE)')))),
+    h('details', h('summary', 'Zapasowe źródło kursów i kopia danych'),
+      h('div.form',
+        h('label', 'Klucz Stooq', h('input', { value: s.stooq_key, autocomplete: 'off', onchange: save('stooq_key') }), h('small', 'Nieobowiązkowy. Używany tylko wtedy, gdy Yahoo nie zna symbolu.')),
+        h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'))));
+}
+
+// Pierwsze uruchomienie
+
+export function welcome(app) {
+  return h('section.panel', { style: { maxWidth: '640px' } },
+    h('h2', 'Zacznij od wczytania historii z XTB'),
+    exportSteps(), dropZone(app),
+    h('p.muted.small', 'Dane zostają na tym komputerze. Do internetu trafiają tylko pytania o kursy instrumentów i walut.'),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => accountForm(app, null) }, 'Wolę wpisać operacje ręcznie'));
+}

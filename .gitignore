@@ -1,0 +1,17 @@
+# Prywatne dane finansowe: baza, eksporty z XTB, kopie. Nigdy nie trafiają do repozytorium.
+/dane/
+/dane-demo/
+*.db
+*.db-wal
+*.db-shm
+*.xlsx
+*.xls
+*.csv
+
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+.DS_Store
