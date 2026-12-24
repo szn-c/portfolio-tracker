@@ -16,6 +16,7 @@ from pathlib import Path
 
 import uvicorn
 
+from . import __version__
 from .app import create_app
 from .demo import seed
 
@@ -26,12 +27,13 @@ def port_open(port: int) -> bool:
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def ours(url: str) -> bool:
+def same_program(url: str, data: Path) -> bool:
+    """Czy pod tym adresem działa ta sama wersja na tych samych danych."""
     try:
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with direct.open(f"{url}/api/state", timeout=5) as response:
-            return "watch_dir" in json.load(response)
-    except (OSError, ValueError):
+            return json.load(response).get("program") == {"version": __version__, "data": str(data.resolve())}
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -55,22 +57,28 @@ def main() -> None:
     parser.add_argument("--bez-przegladarki", action="store_true", help="nie otwieraj strony po starcie")
     args = parser.parse_args()
 
-    url = f"http://127.0.0.1:{args.port}"
-    if port_open(args.port):
-        if not ours(url):
-            sys.exit(f"Port {args.port} zajmuje inny program. Uruchom na innym: --port {args.port + 1}")
-        print(f"Portfel już działa pod adresem {url}")
-        if not args.bez_przegladarki:
-            webbrowser.open(url)
-        return
-    default = "dane-demo" if args.demo else os.environ.get("PORTFEL_DANE", "dane")
-    app = create_app(args.dane or Path(default), demo=args.demo)
+    data = args.dane or Path("dane-demo" if args.demo else os.environ.get("PORTFEL_DANE", "dane"))
+    port = args.port
+    while port_open(port):
+        url = f"http://127.0.0.1:{port}"
+        if same_program(url, data):
+            print(f"Portfel już działa pod adresem {url}")
+            if not args.bez_przegladarki:
+                webbrowser.open(url)
+            return
+        port += 1
+        if port > args.port + 20:
+            sys.exit(f"Porty od {args.port} do {port - 1} są zajęte. Zamknij inne okna programu i spróbuj ponownie.")
+    if port != args.port:
+        print("Uwaga: działa jeszcze inne okno programu, być może ze starszą wersją. Możesz je zamknąć.")
+    url = f"http://127.0.0.1:{port}"
+    app = create_app(data, demo=args.demo)
     if args.demo:
         seed(app.state.db, date.today())
-    print(f"Portfel działa pod adresem {url}  (zamknięcie: Ctrl+C)", flush=True)
+    print(f"Portfel {__version__} działa pod adresem {url}  (zamknięcie: Ctrl+C)", flush=True)
     if not args.bez_przegladarki:
-        threading.Thread(target=open_when_ready, args=(args.port, url), daemon=True).start()
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+        threading.Thread(target=open_when_ready, args=(port, url), daemon=True).start()
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

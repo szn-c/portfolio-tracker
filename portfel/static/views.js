@@ -446,6 +446,7 @@ export async function dane(app) {
     otherErrors.length > 0 && h('section.panel', h('h2', 'Ostatnie pobieranie kursów'), h('ul.warns', otherErrors.map((e) => h('li', e)))),
     settingsPanel(app),
     state.imports.length > 0 && h('section.panel', h('h2', 'Wczytane pliki'), state.imports.map((i) => importRow(i))),
+    h('p.muted.small', `Portfel ${state.program.version}. Dane: ${state.program.data}`),
   ];
 }
 

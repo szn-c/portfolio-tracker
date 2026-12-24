@@ -1,9 +1,8 @@
 [project]
 name = "portfel"
-version = "0.1.0"
 description = "Lokalny tracker portfela giełdowego dla rachunków XTB (IKE, IKZE, zwykły)"
 requires-python = ">=3.11"
-dynamic = ["dependencies"]
+dynamic = ["version", "dependencies"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -16,6 +15,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.dynamic]
+version = { attr = "portfel.__version__" }
 dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools]

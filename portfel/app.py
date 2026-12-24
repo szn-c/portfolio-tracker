@@ -124,6 +124,7 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
             ).fetchone()
         return {
             "demo": demo,
+            "program": {"version": __version__, "data": str(data_dir.resolve())},
             "accounts": accounts,
             "imports": imports,
             "settings": settings,

@@ -58,6 +58,12 @@ Pozycję lub operację można przytrzymać palcem albo kliknąć prawym przycisk
 - To nie jest rozliczenie podatkowe: zysk nie jest liczony po kursach NBP z dnia poprzedzającego.
 - Limity IKE i IKZE są wpisane w `portfel/limits.py` do 2027 roku; kolejne lata trzeba dopisać.
 
+## Aktualizacja
+
+Zamknij okno programu, pobierz nową wersję i skopiuj do niej folder `dane` ze starej. Numer wersji
+widać w oknie programu i na dole zakładki Dane. Po zmianach w odczycie plików wczytaj ostatni
+eksport jeszcze raz: brakujące szczegóły się uzupełnią, a operacje nie zdublują.
+
 ## Kopia danych
 
 Wszystko jest w folderze `dane`, którego Git nie wysyła. Kopię bazy pobierzesz w zakładce
