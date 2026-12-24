@@ -11,6 +11,7 @@ import csv
 import hashlib
 import io
 import re
+import warnings
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -212,7 +213,9 @@ def _load_sheets(name: str, content: bytes) -> list[tuple[str, list[tuple]]]:
     try:
         # read_only pomijamy celowo: część eksportów ma błędnie zapisany rozmiar arkusza,
         # przez co tryb strumieniowy widzi tylko pierwszą komórkę.
-        book = load_workbook(io.BytesIO(content), data_only=True)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # XTB nie zapisuje stylów, co openpyxl zgłasza jako ostrzeżenie
+            book = load_workbook(io.BytesIO(content), data_only=True)
     except Exception as error:
         raise XtbFormatError(
             "Nie udało się otworzyć pliku. Obsługiwane są eksporty XLSX i CSV z xStation."
