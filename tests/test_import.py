@@ -90,6 +90,17 @@ def test_modern_layout_uses_file_name():
     assert [op.ext_key for op in parsed.ops] == [op.ext_key for op in parse_file("x", LEGACY).ops]
 
 
+@pytest.mark.parametrize("name, expected", [
+    ("EUR_12345_2026-01-01_2026-12-31.xlsx", ("12345", "EUR")),
+    ("PLN_51234567_2025-01-01_2025-12-31 (1).xlsx", ("51234567", "PLN")),
+    ("account_1234567_pl_xlsx_2005-12-31_2025-01-01.xlsx", ("1234567", None)),
+    ("raport 20250101.xlsx", (None, None)),
+])
+def test_account_from_file_name(name, expected):
+    parsed = parse_file(name, MODERN)
+    assert (parsed.account_number, parsed.currency) == expected
+
+
 def test_unknown_rows_are_reported_not_lost():
     content = workbook(("Arkusz", [
         ["ID", "Type", "Time", "Comment", "Symbol", "Amount"],
@@ -201,6 +212,11 @@ def test_type_rule_applies_to_future_imports(client):
 def test_other_origin_is_rejected(client):
     assert client.post("/api/quotes/refresh", headers={"origin": "https://zla.example"}).status_code == 403
     assert client.get("/api/state", headers={"host": "zla.example"}).status_code == 400
+
+
+def test_static_files_have_proper_types(client):
+    types = {name: client.get(name).headers["content-type"].split(";")[0] for name in ("/main.js", "/app.css", "/icon.svg")}
+    assert types == {"/main.js": "text/javascript", "/app.css": "text/css", "/icon.svg": "image/svg+xml"}
 
 
 def test_folder_watcher(tmp_path):

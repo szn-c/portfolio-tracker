@@ -273,6 +273,10 @@ def _read_account(
                         result.currency = result.currency or text
     stem = name.rsplit("/", 1)[-1]
     words = re.split(r"[^A-Za-z0-9]+", stem.upper())
+    standard = re.match(r"([A-Z]{3})_(\d{4,12})_\d{4}-\d{2}-\d{2}", stem.upper())
+    if standard:  # np. PLN_1234567_2025-01-01_2025-12-31.xlsx
+        result.currency = result.currency or standard.group(1)
+        result.account_number = result.account_number or standard.group(2)
     if result.account_number is None:
         numbers = [w for w in words if re.fullmatch(r"\d{6,10}", w) and not _looks_like_date(w)]
         result.account_number = numbers[0] if numbers else None

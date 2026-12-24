@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -23,6 +24,9 @@ from .quotes import BENCHMARKS, QuoteUpdater, yahoo_symbol
 from .xtb import KINDS, TRADE, XtbFormatError, parse_number
 
 STATIC = Path(__file__).parent / "static"
+# Rejestr Windows potrafi opisać .js jako zwykły tekst, a przeglądarka odrzuca wtedy skrypty.
+for extension, mime in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml")):
+    mimetypes.add_type(mime, extension)
 MAX_UPLOAD = 30 * 1024 * 1024
 OUTGOING = {"buy", "withdrawal", "tax", "interest_tax", "fee"}
 INCOMING = {"sell", "deposit", "transfer_in", "dividend", "interest"}

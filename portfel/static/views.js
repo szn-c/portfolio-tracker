@@ -454,9 +454,9 @@ function importRow(entry) {
 }
 
 const exportSteps = () => h('ol.steps',
-  h('li', h('span', 'W xStation wybierz rachunek (IKE, IKZE lub zwykły) i otwórz Historię.')),
-  h('li', h('span', 'Przejdź do operacji gotówkowych i ustaw okres od założenia rachunku.')),
-  h('li', h('span', 'Wyeksportuj raport do Excela. Powtórz dla każdego rachunku.')));
+  h('li', h('span', 'Zaloguj się w przeglądarce na xstation5.xtb.com i przełącz na rachunek: IKE, IKZE lub zwykły.')),
+  h('li', h('span', 'Otwórz Historię nad wykresem, potem Operacje gotówkowe. Ustaw daty od założenia rachunku.')),
+  h('li', h('span', 'Wyeksportuj raport do Excela i nie zmieniaj nazwy pliku. Powtórz dla każdego rachunku.')));
 
 function dropZone(app) {
   const input = h('input', { type: 'file', accept: '.xlsx,.csv', multiple: true, hidden: true, onchange: () => upload(app, [...input.files]) });

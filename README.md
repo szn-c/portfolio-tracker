@@ -12,8 +12,8 @@ Potrzebny jest [Python 3.11 lub nowszy](https://www.python.org/downloads/).
 | Windows | kliknij dwukrotnie `start.bat` |
 | macOS, Linux | `./start.sh` |
 
-Pierwszy start trwa dłużej, bo instaluje biblioteki. Potem strona otwiera się sama pod
-adresem <http://127.0.0.1:8420>.
+Pierwszy start trwa zwykle 1–3 minuty, bo instaluje biblioteki. Potem strona otwiera się sama
+pod adresem <http://127.0.0.1:8420>. Okno programu musi zostać otwarte.
 
 Żeby najpierw obejrzeć program na zmyślonych danych: `start.bat --demo` lub `./start.sh --demo`.
 
@@ -22,9 +22,10 @@ adresem <http://127.0.0.1:8420>.
 XTB [wyłączyło swoje API 14 marca 2025](https://www.xtb.com/int/help-center/our-platforms-1/do-you-offer-api-1),
 więc program nie łączy się z rachunkiem bezpośrednio. Czyta eksporty z xStation:
 
-1. Wybierz rachunek i otwórz **Historia**, a w niej operacje gotówkowe.
-2. Ustaw okres od założenia rachunku i wyeksportuj raport do Excela.
-3. Zapisz plik w folderze `dane/import` albo przeciągnij go do okna programu.
+1. Zaloguj się w przeglądarce na <https://xstation5.xtb.com> i przełącz na wybrany rachunek.
+2. Otwórz **Historia** nad wykresem, potem **Operacje gotówkowe**, i ustaw daty od założenia rachunku.
+3. Wyeksportuj raport do Excela. Nie zmieniaj nazwy pliku, bo może zawierać numer rachunku.
+4. Zapisz plik w folderze `dane/import` albo przeciągnij go do okna programu.
 
 Folder jest sprawdzany co 15 sekund. W zakładce Dane możesz wskazać inny, np. Pobrane.
 Okresy w plikach mogą się nakładać: powtórzone operacje są pomijane.
