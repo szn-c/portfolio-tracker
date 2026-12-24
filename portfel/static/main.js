@@ -125,5 +125,6 @@ async function poll() {
   timer = setTimeout(poll, app.state?.quotes.running ? 1500 : 10000);
 }
 
+for (const query of [views.TABLE, views.LIST_DETAIL]) matchMedia(query).addEventListener('change', () => app.page === 'pozycje' && render());
 addEventListener('hashchange', () => { render().then(() => { scrollTo(0, 0); $('view').focus({ preventScroll: true }); }); });
 render().then(poll);

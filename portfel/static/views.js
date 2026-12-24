@@ -2,6 +2,7 @@ import { api, closeSheet, fmt, h, holdable, icon, menu, menuButton, segmented, s
 import { columnChart, legend, lineChart, tableButton } from './charts.js';
 
 const RANGES = [['1M', '1 mies.'], ['3M', '3 mies.'], ['YTD', 'Ten rok'], ['1R', '1 rok'], ['3L', '3 lata'], ['MAX', 'Całość']];
+export const TABLE = '(min-width: 1000px)', LIST_DETAIL = '(min-width: 1280px)';
 const TYPES = { ike: 'IKE', ikze: 'IKZE', zwykly: 'Rachunek zwykły' };
 const colored = (value, text, tag = 'span') => h(`${tag}.num${tone(value) && `.${tone(value)}`}`, text);
 const coloredPct = (value, tag = 'span') => h(`${tag}.num${tonePct(value) && `.${tonePct(value)}`}`, fmt.dpct(value));
@@ -25,8 +26,7 @@ export function pulpit(app) {
       h('div.value', fmt.num(s.value, 0), h('small', ' zł')),
       h('p', 'Zysk ', colored(s.profit, fmt.dzl(s.profit), 'b'), s.profit_pct !== null && [' (', coloredPct(s.profit_pct), ')'],
         s.day_change !== null && [`. ${day} `, colored(s.day_change, fmt.dzl(s.day_change), 'b'), ' (', coloredPct(s.day_pct), ')'])),
-    rangePicker(app),
-    h('div.cols.two',
+    h('div.group', rangePicker(app), h('div.cols.two',
       h('section.panel',
         h('header', h('h2', 'Wartość i wpłaty'), tableButton('Wartość i wpłaty', series.days, lines, fmt.zl)),
         legend(lines),
@@ -36,7 +36,7 @@ export function pulpit(app) {
           extra: (i) => [[null, fmt.dzl(series.value[i] - series.deposits[i]), 'Zysk']],
         }),
         app.range !== 'MAX' && h('p.muted', `Wynik za okres „${period}”: `, colored(metrics.profit, fmt.dzl(metrics.profit), 'b'))),
-      breakdown(s)),
+      breakdown(s))),
     h('div.cols.even', topPositions(app, positions), allocation(app)),
   ];
 }
@@ -115,16 +115,30 @@ function positionRows(app, positions) {
   }));
 }
 
-let sorting = ['value', -1];
+let sorting = ['value', -1], chosen = null;
 export function pozycje(app) {
   const { positions, closed } = app.data;
-  const wide = matchMedia('(min-width: 1000px)').matches;
-  return [
-    ...problems(app),
-    h('section.panel',
+  const wide = matchMedia(TABLE).matches;
+  // Na szerokim ekranie szczegóły stoją obok listy, na węższym otwierają się w panelu.
+  const beside = matchMedia(LIST_DETAIL).matches && positions.length > 0;
+  const aside = beside && h('section.panel.aside', { 'aria-live': 'polite' });
+  const pick = (p) => {
+    if (!beside) return positionSheet(app, p);
+    chosen = p.symbol;
+    aside.replaceChildren(h('h2', p.name), ...positionDetails(app, p).filter(Boolean), opsButton(app, p));
+    for (const line of list.querySelectorAll('tr[data-symbol]')) {
+      line.toggleAttribute('data-chosen', line.dataset.symbol === chosen);
+      line.querySelector('.main').setAttribute('aria-pressed', line.dataset.symbol === chosen);
+    }
+  };
+  const list = h('section.panel',
       h('header', h('h2', `Otwarte pozycje: ${positions.length}`),
         h('button.btn', { type: 'button', onclick: () => opForm(app, {}) }, icon('plus'), 'Operacja')),
-      !positions.length ? h('p.muted', 'Nie masz teraz żadnych akcji ani ETF-ów na tym rachunku.') : wide ? positionTable(app, positions) : positionRows(app, positions)),
+      !positions.length ? h('p.muted', 'Nie masz teraz żadnych akcji ani ETF-ów na tym rachunku.') : wide ? positionTable(app, positions, pick, beside) : positionRows(app, positions));
+  if (beside) pick(positions.find((p) => p.symbol === chosen) || positions[0]);
+  return [
+    ...problems(app),
+    beside ? h('div.cols.two', list, aside) : list,
     closed.length > 0 && h('section.panel',
       h('h2', 'Sprzedane'),
       h('ul.rows', closed.map((c) => h('li',
@@ -134,9 +148,9 @@ export function pozycje(app) {
   ];
 }
 
-function positionTable(app, positions) {
+function positionTable(app, positions, pick, beside) {
   const columns = [
-    ['name', 'Instrument'], ['value', 'Wartość'], ['share', 'Udział'], ['gain', 'Zysk'], ['day_pct', 'Ostatnia sesja'], ['price', 'Kurs'], ['qty', 'Sztuki'],
+    ['name', 'Instrument'], ['value', 'Wartość'], ['share', 'Udział'], ['gain', 'Zysk'], ['day_pct', 'Ostatnia sesja'], ...(beside ? [] : [['price', 'Kurs'], ['qty', 'Sztuki']]),
   ];
   const box = h('div.scroll');
   const draw = () => {
@@ -148,14 +162,14 @@ function positionTable(app, positions) {
           h('button.sort', { type: 'button', onclick: () => { sorting = [k, k === key ? -way : k === 'name' ? 1 : -1]; draw(); } }, name, k === key && (way > 0 ? ' ↑' : ' ↓')))), h('th'))),
       h('tbody', rows.map((p) => {
         const open = positionMenu(app, p);
-        return holdable(h('tr',
-          h('td.wide', h('button.main', { type: 'button', style: { textAlign: 'left', minHeight: '44px' }, onclick: () => positionSheet(app, p) }, h('b', p.name), h('small.muted', p.symbol))),
+        return holdable(h('tr', { 'data-symbol': p.symbol, 'data-chosen': beside && p.symbol === chosen },
+          h('td.wide', h('button.main', { type: 'button', 'aria-pressed': beside && String(p.symbol === chosen), onclick: () => pick(p) }, h('b', p.name), h('small.muted', p.symbol))),
           h('td', h('b', fmt.zl(p.value))),
           h('td', fmt.pct(p.share)),
           h('td', colored(p.gain, fmt.dzl(p.gain)), h('small', coloredPct(p.gain_pct))),
           h('td', p.day_pct === null ? '–' : coloredPct(p.day_pct)),
-          h('td', p.quoted ? `${fmt.num(p.price)} ${p.currency}` : h('span.tag.warn', 'brak kursu')),
-          h('td', fmt.qty(p.qty)),
+          !beside && h('td', p.quoted ? `${fmt.num(p.price)} ${p.currency}` : h('span.tag.warn', 'brak kursu')),
+          !beside && h('td', fmt.qty(p.qty)),
           h('td', menuButton(`Działania: ${p.name}`, open))), open);
       }))));
   };
@@ -163,9 +177,9 @@ function positionTable(app, positions) {
   return box;
 }
 
-function positionSheet(app, p) {
+function positionDetails(app, p) {
   const row = (name, value) => h('div', h('dt', name), h('dd.num', value));
-  sheet(p.name, [
+  return [
     h('div', h('div.big.num', fmt.zl2(p.value)), h('p', 'Zysk ', colored(p.gain, fmt.dzl2(p.gain), 'b'), ' (', coloredPct(p.gain_pct), ')')),
     !p.quoted && h('p.notice', p.error ? `Nie mam kursu. ${p.error}.` : 'Nie mam jeszcze kursu, liczę po cenie ostatniej transakcji.'),
     h('dl.sum',
@@ -179,10 +193,12 @@ function positionSheet(app, p) {
       p.dividends !== 0 && row('Dywidendy po podatku', fmt.dzl2(p.dividends)),
       p.realised !== 0 && row('Zysk ze sprzedanych sztuk', fmt.dzl2(p.realised)),
       app.scope === 'all' && p.accounts.length > 0 && row('Rachunki', p.accounts.map((a) => (p.accounts.length > 1 ? `${a.name}: ${fmt.qty(a.qty)}` : a.name)).join(', '))),
-  ], [
-    h('button.btn', { type: 'button', onclick: () => { closeSheet(); opsFilter.q = p.symbol; app.go('operacje'); } }, 'Pokaż operacje'),
-  ]);
+  ];
 }
+
+const opsButton = (app, p) =>
+  h('button.btn', { type: 'button', onclick: () => { closeSheet(); opsFilter.q = p.symbol; app.go('operacje'); } }, 'Pokaż operacje');
+const positionSheet = (app, p) => sheet(p.name, positionDetails(app, p), [opsButton(app, p)]);
 
 // Wyniki
 
@@ -194,14 +210,13 @@ export function wyniki(app) {
   const stat = (name, value, text) =>
     h('button', { type: 'button', onclick: () => sheet(name, h('p', text)) }, h('span', name), h('b', value));
   return [
-    rangePicker(app),
-    h('section.stats', { 'aria-label': 'Wskaźniki' },
+    h('div.group', rangePicker(app), h('section.stats', { 'aria-label': 'Wskaźniki' },
       stat('Stopa zwrotu', coloredPct(m.twr), 'Wynik samych inwestycji, bez wpływu tego, kiedy i ile wpłacasz (TWR). Tę liczbę porównuj z indeksami i funduszami.'),
       stat('Rocznie od wpłat', m.xirr === null ? '–' : coloredPct(m.xirr), `Średnia roczna stopa, jaką zarobiły Twoje pieniądze, z uwzględnieniem dat i kwot wpłat (XIRR).${m.days < 365 ? ' Okres jest krótszy niż rok, więc wynik przeliczony na rok może być mylący.' : ''}`),
       stat('Zysk', colored(m.profit, fmt.dzl(m.profit)), 'Zmiana wartości w wybranym okresie po odjęciu wpłat i dodaniu wypłat.'),
       stat('Największy spadek', fmt.pct(m.max_drawdown), m.max_drawdown_to ? `Najgłębszy spadek od szczytu do dołka: od ${fmt.day(m.max_drawdown_from)} do ${fmt.day(m.max_drawdown_to)}. Teraz portfel jest ${fmt.pct(-m.current_drawdown)} poniżej ostatniego szczytu.` : 'W tym okresie portfel nie spadł poniżej punktu startu.'),
       stat('Zmienność', m.volatility === null ? '–' : fmt.pct(m.volatility), 'Jak mocno wahają się dzienne wyniki, w skali roku. Szerokie indeksy akcji mają zwykle kilkanaście procent. Potrzeba co najmniej 60 sesji.'),
-      stat('Wskaźnik Sharpe’a', m.sharpe === null ? '–' : fmt.num(m.sharpe), `Zysk ponad stopę wolną od ryzyka (${fmt.num(+app.state.settings.risk_free, 1)}%) podzielony przez zmienność. Im wyżej, tym lepiej opłacone ryzyko; poniżej zera bezpieczna lokata dałaby więcej.`)),
+      stat('Wskaźnik Sharpe’a', m.sharpe === null ? '–' : fmt.num(m.sharpe), `Zysk ponad stopę wolną od ryzyka (${fmt.num(+app.state.settings.risk_free, 1)}%) podzielony przez zmienność. Im wyżej, tym lepiej opłacone ryzyko; poniżej zera bezpieczna lokata dałaby więcej.`))),
     h('section.panel',
       h('header', h('h2', 'Portfel na tle rynku'), tableButton('Portfel na tle rynku', series.days, lines, fmt.dpct)),
       lines.length > 1 && legend(lines),
