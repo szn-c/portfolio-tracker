@@ -1,7 +1,8 @@
 # Zasady wyglądu
 
-Dla każdego, kto zmienia interfejs, także dla AI. Styl jest wspólny z aplikacją do usterek:
-ciemny łupek, jeden niebieski akcent, duże cele dotykowe, menu po przytrzymaniu.
+Dla każdego, kto zmienia interfejs, także dla AI. Styl stawia na spokojny, redakcyjny minimalizm
+w dwóch wariantach: jasny **Alabaster** i ciemny **Ciepły grafit**, z monochromatycznymi przyciskami,
+dużymi celami dotykowymi i menu po przytrzymaniu.
 
 ## Zasady
 
@@ -10,8 +11,9 @@ ciemny łupek, jeden niebieski akcent, duże cele dotykowe, menu po przytrzymani
    w panelu i między panelami, 32 px między częściami strony. Wyjątek: wcięcia dopasowane do ikon.
 3. **Grupuj odległością, nie kreską.** Linie zostają w tabelach, listach i nad sumą.
 4. **Cele dotykowe co najmniej 44 × 44 px,** a pola formularzy mają tekst 16 px, żeby iPhone nie przybliżał strony.
-5. **Kolor ma znaczenie.** Niebieski to akcent i dane portfela, pomarańczowy to porównanie z rynkiem.
-   Zielony i różowy oznaczają zysk i stratę, zawsze razem ze znakiem + lub −.
+5. **Kolor ma znaczenie.** Nawigacja i przyciski są monochromatyczne (atrament / kość słoniowa).
+   Stonowany petrol oznacza dane portfela, ciepły bursztyn porównanie z rynkiem, a szałwiowa zieleń
+   i terakota oznaczają zysk i stratę — zawsze razem ze znakiem + lub −.
 6. **Działania** otwiera przycisk z kropkami, a przytrzymanie i prawy przycisk to skróty do tego samego menu.
 7. **Każdy wykres** ma podpowiedź, obsługę klawiaturą i widok tabeli lub te same liczby obok.
 
@@ -35,4 +37,5 @@ ciemny łupek, jeden niebieski akcent, duże cele dotykowe, menu po przytrzymani
 | [Ant Design](https://ant.design/docs/spec/layout) | stała nawigacja z lewej i elastyczna treść |
 | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/layout) | do sprawdzenia: strony nie udało się odczytać automatycznie |
 
-Kolory są w `portfel/static/app.css`, w bloku `:root`.
+Kolory i tokeny obu motywów są w `portfel/static/app.css` (`:root` i `:root[data-theme="dark"]`),
+a pełną specyfikację wizualną opisuje [STYLE_GUIDE.md](STYLE_GUIDE.md).

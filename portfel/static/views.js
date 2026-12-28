@@ -1,4 +1,4 @@
-import { api, closeSheet, fmt, h, holdable, icon, menu, menuButton, segmented, sheet, toast, tone, tonePct } from './ui.js';
+import { api, closeSheet, fmt, h, holdable, icon, menu, menuButton, segmented, sheet, theme, toast, tone, tonePct } from './ui.js';
 import { columnChart, legend, lineChart, tableButton } from './charts.js';
 
 const RANGES = [['1M', '1 mies.'], ['3M', '3 mies.'], ['YTD', 'Ten rok'], ['1R', '1 rok'], ['3L', '3 lata'], ['MAX', 'Całość']];
@@ -20,7 +20,7 @@ export function pulpit(app) {
       h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => app.go('operacje') }, 'Pokaż operacje'));
   const lines = [
     { name: 'Wartość', color: '--series-1', values: series.value, area: true },
-    { name: 'Wpłacone', color: '--text-3', values: series.deposits },
+    { name: 'Wpłacone', color: '--series-muted', values: series.deposits, dashed: true },
   ];
   const period = RANGES.find((r) => r[0] === app.range)[1].toLowerCase();
   const day = s.last_day === app.data.today ? 'Dziś' : s.last_day ? fmt.day(s.last_day).replace(/ \d{4}$/, '') : '';
@@ -230,7 +230,7 @@ export function wyniki(app) {
     h('div.cols.even',
       h('section.panel',
         h('header', h('h2', 'Spadek od szczytu'), tableButton('Spadek od szczytu', series.days, [{ name: 'Spadek', values: series.drawdown }], fmt.pct)),
-        lineChart({ label: 'Spadek od ostatniego szczytu', days: series.days, series: [{ name: 'Poniżej szczytu', color: '--series-1', values: series.drawdown, area: true }], format: fmt.pct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 200, zero: true })),
+        lineChart({ label: 'Spadek od ostatniego szczytu', days: series.days, series: [{ name: 'Poniżej szczytu', color: '--down', values: series.drawdown, area: true }], format: fmt.pct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 200, zero: true })),
       yearly(periods)),
     monthly(periods),
   ];
@@ -247,9 +247,12 @@ function monthly({ months, years }) {
   const strongest = Math.max(0.02, ...Object.values(months).map(Math.abs));
   const cell = (value) => {
     if (value === undefined) return h('td', '');
-    const weight = 8 + Math.round((Math.abs(value) / strongest) * 42);
+    const alpha = (0.06 + (Math.abs(value) / strongest) * 0.24).toFixed(2);
     const flat = Math.abs(value) < 0.0005;
-    return h('td', { style: { background: flat ? 'var(--raised)' : `color-mix(in srgb, ${value > 0 ? '#059669' : '#be123c'} ${weight}%, var(--raised))` } }, fmt.dpct(value).replace(/\s?%/, ''));
+    const style = flat
+      ? { background: 'var(--raised)', color: 'var(--text-3)' }
+      : { background: `rgba(var(${value > 0 ? '--heat-up-rgb' : '--heat-down-rgb'}), ${alpha})`, color: `var(${value > 0 ? '--up' : '--down'})` };
+    return h('td', { style }, fmt.dpct(value).replace(/\s?%/, ''));
   };
   return h('section.panel', h('h2', 'Miesiąc po miesiącu, w procentach'),
     h('div.scroll', h('table.heat',
@@ -575,6 +578,12 @@ function settingsPanel(app) {
   const known = s.benchmark in benchmarks;
   const options = Object.entries(known ? benchmarks : { ...benchmarks, [s.benchmark]: s.benchmark });
   return h('section.panel', h('h2', 'Ustawienia'),
+    h('div.field', 'Wygląd',
+      segmented('Wygląd', [['auto', 'System'], ['light', 'Jasny (Alabaster)'], ['dark', 'Ciemny (Ciepły grafit)']], theme.get(), (value) => {
+        theme.set(value);
+        app.drawTop();
+        app.render();
+      })),
     h('div.cols.even',
       h('div.form',
         h('label', 'Porównuj portfel z', h('select', { onchange: save('benchmark') }, options.map(([k, name]) => h('option', { value: k, selected: k === s.benchmark }, name)))),

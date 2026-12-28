@@ -19,6 +19,31 @@ const ICONS = {
   table: 'M4 5h16v14H4zM4 10h16M10 10v9',
   tag: 'M4 12V4h8l8 8-8 8zM8 8h.01',
   save: 'M12 4v12M7 11l5 5 5-5M4 20h16',
+  sun: 'M12 4v2M12 18v2M4 12h2M18 12h2M6.34 6.34l1.42 1.42M16.24 16.24l1.42 1.42M6.34 17.66l1.42-1.42M16.24 7.76l1.42-1.42M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
+  moon: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5',
+};
+
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+export const theme = {
+  get: () => localStorage.getItem('motyw') || 'auto',
+  resolved: () => {
+    const pref = theme.get();
+    return pref === 'dark' || (pref !== 'light' && darkQuery.matches) ? 'dark' : 'light';
+  },
+  apply() {
+    const active = theme.resolved();
+    document.documentElement.dataset.theme = active;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = active === 'dark' ? '#111110' : '#F7F6F2';
+    return active;
+  },
+  set(value) {
+    if (value === 'auto') localStorage.removeItem('motyw');
+    else localStorage.setItem('motyw', value);
+    return theme.apply();
+  },
+  toggle: () => theme.set(theme.resolved() === 'dark' ? 'light' : 'dark'),
+  onSystemChange: (fn) => darkQuery.addEventListener('change', () => { if (theme.get() === 'auto') { theme.apply(); fn(); } }),
 };
 
 export function icon(name) {
