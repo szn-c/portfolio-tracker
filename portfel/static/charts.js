@@ -93,17 +93,29 @@ export function lineChart({ label, days, series, format, axis = format, height =
       if (x < left + 14 || x > width - 20) continue;
       svg.append(s('text', { x, y: height - 6, 'text-anchor': 'middle' }, text));
     }
+    const defs = s('defs');
+    svg.append(defs);
     for (const line of [...series].reverse()) {
       const path = line.values.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join('');
       if (line.area) {
         const floor = Y(Math.max(low, Math.min(high, 0)));
-        svg.append(s('path', { d: `${path}L${X(days.length - 1)} ${floor}L${X(0)} ${floor}Z`, fill: css(line.color), 'fill-opacity': 0.12 }));
+        const gid = `g${Math.random().toString(36).slice(2, 8)}`;
+        const downArea = line.values.every((v) => v <= 0);
+        defs.append(s('linearGradient', { id: gid, x1: '0', y1: downArea ? '1' : '0', x2: '0', y2: downArea ? '0' : '1' },
+          s('stop', { offset: '0%', 'stop-color': css(line.color), 'stop-opacity': '0.15' }),
+          s('stop', { offset: '100%', 'stop-color': css(line.color), 'stop-opacity': '0' })));
+        svg.append(s('path', { d: `${path}L${X(days.length - 1)} ${floor}L${X(0)} ${floor}Z`, fill: `url(#${gid})` }));
       }
-      svg.append(s('path', { d: path, fill: 'none', stroke: css(line.color), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+      svg.append(s('path', {
+        d: path, fill: 'none', stroke: css(line.color),
+        'stroke-width': line.dashed ? 1.5 : 1.9,
+        ...(line.dashed ? { 'stroke-dasharray': '4 4' } : {}),
+        'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+      }));
     }
 
     const cross = s('line', { y1: top, y2: top + tall, class: 'cross', visibility: 'hidden' });
-    const dots = series.map((line) => s('circle', { r: 5, fill: css(line.color), stroke: 'var(--panel)', 'stroke-width': 2, visibility: 'hidden' }));
+    const dots = series.map((line) => s('circle', { r: 4.5, fill: css(line.color), stroke: 'var(--panel)', 'stroke-width': 2, visibility: 'hidden' }));
     svg.append(cross, ...dots);
     let at = days.length - 1;
     const read = (index, clientY) => {
@@ -153,13 +165,14 @@ export function columnChart({ label, bars, format, height = 220 }) {
       const r = Math.min(4, size, thick / 2), x = middle - thick / 2;
       const mark = s('path', {
         fill: 'var(--series-1)',
+        'fill-opacity': '0.82',
         d: bar.value >= 0
           ? `M${x} ${y + size}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + thick - r}Q${x + thick} ${y} ${x + thick} ${y + r}V${y + size}Z`
           : `M${x} ${y}H${x + thick}V${y + size}H${x}Z`,
       });
       const hit = s('rect', { x: middle - slot / 2, y: top, width: slot, height: tall, fill: 'transparent', tabindex: bar.value ? '0' : '-1', role: 'img', 'aria-label': `${bar.title}: ${format(bar.value)}` });
-      const show = () => { mark.setAttribute('fill', '#6aabf1'); const box = hit.getBoundingClientRect(); showTip(box.left + box.width / 2, box.top + 24, bar.title, [[null, format(bar.value), '']]); };
-      const hide = () => { mark.setAttribute('fill', 'var(--series-1)'); hideTip(); };
+      const show = () => { mark.setAttribute('fill-opacity', '1'); const box = hit.getBoundingClientRect(); showTip(box.left + box.width / 2, box.top + 24, bar.title, [[null, format(bar.value), '']]); };
+      const hide = () => { mark.setAttribute('fill-opacity', '0.82'); hideTip(); };
       hit.addEventListener('pointerenter', show); hit.addEventListener('focus', show);
       hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
       svg.append(mark, hit);
@@ -170,7 +183,7 @@ export function columnChart({ label, bars, format, height = 220 }) {
 }
 
 export const legend = (series) =>
-  h('div.legend', series.map((line) => h('span', h('span.key', { style: { borderColor: css(line.color) } }), line.name)));
+  h('div.legend', series.map((line) => h('span', h(`span.key${line.dashed ? '.dashed' : ''}`, { style: { borderColor: css(line.color) } }), line.name)));
 
 export const tableButton = (title, days, series, format) =>
   h('button.btn.icon.ghost', { type: 'button', 'aria-label': `${title}: pokaż tabelę`, title: 'Pokaż tabelę', onclick: () => dataTable(title, days, series, format) }, icon('table'));

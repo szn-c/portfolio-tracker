@@ -1,4 +1,4 @@
-import { $, api, h, icon, menu, segmented, toast } from './ui.js';
+import { $, api, h, icon, menu, segmented, theme, toast } from './ui.js';
 import * as views from './views.js';
 
 const PAGES = [
@@ -20,6 +20,7 @@ export const app = {
   render,
   reload,
   go,
+  drawTop,
 };
 
 function go(page) {
@@ -63,10 +64,16 @@ function drawTop() {
   const { accounts, demo, quotes } = app.state;
   if (app.scope !== 'all' && !accounts.some((a) => String(a.id) === app.scope)) app.scope = 'all';
   const options = [['all', 'Wszystko'], ...accounts.map((a) => [String(a.id), a.name])];
+  const dark = theme.resolved() === 'dark';
+  const themeLabel = dark ? 'Przełącz na styl jasny (Alabaster)' : 'Przełącz na styl ciemny (Ciepły grafit)';
   $('top').replaceChildren(...[
     accounts.length > 1 ? segmented('Rachunek', options, app.scope, setScope) : h('strong', accounts[0]?.name || 'Portfel'),
     h('div.space'),
     h('span.state', quoteState()),
+    h('button.btn.icon', {
+      type: 'button', 'aria-label': themeLabel, title: themeLabel,
+      onclick: () => { theme.toggle(); drawTop(); if (app.page === 'dane') render(); },
+    }, icon(dark ? 'sun' : 'moon')),
     !demo && accounts.length > 0 && h('button.btn.icon', {
       type: 'button', 'aria-label': 'Odśwież kursy', title: 'Odśwież kursy', disabled: quotes.running,
       onclick: async () => { app.state.quotes = await api('quotes/refresh', { method: 'POST' }); drawTop(); poll(); },
@@ -125,6 +132,8 @@ async function poll() {
   timer = setTimeout(poll, app.state?.quotes.running ? 1500 : 10000);
 }
 
+theme.apply();
+theme.onSystemChange(() => { if (app.state) drawTop(); });
 for (const query of [views.TABLE, views.LIST_DETAIL]) matchMedia(query).addEventListener('change', () => app.page === 'pozycje' && render());
 addEventListener('hashchange', () => { render().then(() => { scrollTo(0, 0); $('view').focus({ preventScroll: true }); }); });
 render().then(poll);
