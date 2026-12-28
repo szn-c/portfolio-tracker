@@ -151,6 +151,13 @@ def test_account_from_file_name(name, expected):
     assert (parsed.account_number, parsed.currency) == expected
 
 
+def test_oki_account_is_recognised(client):
+    report = send(client, "OKI_50000009_2027-01-01_2027-12-31.xlsx", MODERN).json()
+    assert report["account"] == "OKI"
+    assert client.get("/api/state").json()["accounts"][0]["type"] == "oki"
+    assert client.get("/api/limits").json()["oki"]["has_account"]
+
+
 def test_unknown_rows_are_reported_not_lost():
     content = workbook(("Arkusz", [
         ["ID", "Type", "Time", "Comment", "Symbol", "Amount"],

@@ -288,8 +288,10 @@ class History:
     returns: list[float] = field(default_factory=list)
 
 
-def run(ops: list[Op], market: Market, today: str) -> tuple[Ledger, History]:
-    """Odtwarza portfel dzień po dniu od pierwszej operacji do dziś."""
+def run(
+    ops: list[Op], market: Market, today: str, watch: Callable[[str, Ledger, dict], None] | None = None
+) -> tuple[Ledger, History]:
+    """Odtwarza portfel dzień po dniu od pierwszej operacji do dziś. `watch` widzi stan z końca każdego dnia."""
     ledger, history = Ledger(), History()
     if not ops:
         return ledger, history
@@ -314,6 +316,8 @@ def run(ops: list[Op], market: Market, today: str) -> tuple[Ledger, History]:
         if traded or day == end:
             quantities = ledger.quantities()
         value = ledger.cash + sum(q * ledger.price(market, s, key) for s, q in quantities.items())
+        if watch:
+            watch(key, ledger, quantities)
         # Wpłaty pracują od rana, wypłaty wychodzą wieczorem.
         base = previous + inflow
         daily = (value + outflow) / base - 1 if base > 1 else 0.0
@@ -391,6 +395,7 @@ def metrics(history: History, start: int, risk_free: float) -> dict:
 
     index, peak, peak_day = 1.0, 1.0, days[0]
     drawdowns, worst, worst_from, worst_to = [], 0.0, None, None
+    worst_peak = worst_index = 1.0
     for day, value in zip(days, returns):
         index *= 1 + value
         if index > peak:
@@ -399,23 +404,57 @@ def metrics(history: History, start: int, risk_free: float) -> dict:
         drawdowns.append(drop)
         if drop < worst:
             worst, worst_from, worst_to = drop, peak_day, day
+            worst_peak, worst_index = peak, index
 
     working = weekday_returns(days, returns)
-    volatility = sharpe = None
+    volatility = sharpe = mean = deviation = None
     if len(working) >= 60:
         mean = sum(working) / len(working)
-        variance = sum((r - mean) ** 2 for r in working) / (len(working) - 1)
-        volatility = math.sqrt(variance * 252)
+        deviation = math.sqrt(sum((r - mean) ** 2 for r in working) / (len(working) - 1))
+        volatility = deviation * math.sqrt(252)
         if volatility > 1e-4:
             sharpe = (mean * 252 - risk_free) / volatility
 
+    annual = xirr(flows) if span >= 30 else None
+    first = date.fromisoformat(flows[0][0])
+    months: dict[str, list[float]] = defaultdict(list)
+    for day, value in zip(days, returns):
+        months[day[:7]].append(value)
+    explain = {
+        "from": history.days[start - 1] if start else days[0],
+        "to": days[-1],
+        "opening": opening,
+        "closing": closing,
+        "inflow": sum(history.inflow[start:]),
+        "outflow": sum(history.outflow[start:]),
+        "chain": [[month, compound(values)] for month, values in months.items()],
+        "sessions": len(working),
+        "mean": mean,
+        "deviation": deviation,
+        "risk_free": risk_free,
+        "peak_index": worst_peak,
+        "trough_index": worst_index,
+        "flows": [
+            {
+                "day": day,
+                "amount": amount,
+                "years": (years := (date.fromisoformat(day) - first).days / YEAR),
+                "present": amount / (1 + annual) ** years,
+            }
+            for day, amount in flows
+            if abs(amount) > 0.005
+        ]
+        if annual is not None
+        else [],
+    }
     return {
+        "explain": explain,
         "days": span,
         "profit": closing - opening - net_flow,
         "net_flow": net_flow,
         "twr": twr,
         "twr_annual": (1 + twr) ** (YEAR / span) - 1 if span >= 365 and twr > -1 else None,
-        "xirr": xirr(flows) if span >= 30 else None,
+        "xirr": annual,
         "volatility": volatility,
         "sharpe": sharpe,
         "max_drawdown": worst,
@@ -439,6 +478,22 @@ def periods(history: History) -> dict:
     }
 
 
+def period_days(history: History, key: str) -> list[dict]:
+    """Dzienne dane jednego miesiąca (RRRR-MM), z których powstaje jego stopa zwrotu."""
+    return [
+        {
+            "day": day,
+            "before": history.value[i - 1] if i else 0.0,
+            "inflow": history.inflow[i],
+            "outflow": history.outflow[i],
+            "value": history.value[i],
+            "return": history.returns[i],
+        }
+        for i, day in enumerate(history.days)
+        if day.startswith(key)
+    ]
+
+
 def benchmark(
     history: History, start: int, price_at: Callable[[str], float | None]
 ) -> dict | None:
@@ -454,4 +509,4 @@ def benchmark(
         last = price_at(day) or last
         units += (inflow - outflow) / last
         twr.append(last / base - 1)
-    return {"twr": twr, "same_flows_value": units * last}
+    return {"twr": twr, "same_flows_value": units * last, "first": base, "last": last}

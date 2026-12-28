@@ -8,8 +8,9 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from .db import get_settings
-from .engine import EPS, History, Ledger, Market, benchmark, load_ops, metrics, periods, run
+from .engine import EPS, History, Ledger, Market, benchmark, load_ops, metrics, period_days, periods, run
 from .quotes import BENCHMARKS, MARKETS, default_currency, market_of
+from .taxes import exit_tax, remaining_contributions
 
 RANGES = ("1M", "3M", "YTD", "1R", "3L", "MAX")
 
@@ -23,6 +24,13 @@ def range_start(history: History, name: str, today: date) -> int:
     else:
         first = today - timedelta(days={"1M": 30, "3M": 91, "1R": 365, "3L": 1096}[name]) + timedelta(days=1)
     return min(bisect_left(history.days, first.isoformat()), len(history.days) - 1)
+
+
+def month(conn: sqlite3.Connection, scope: str, key: str, today: date) -> list[dict]:
+    chosen = [r["id"] for r in conn.execute("SELECT id FROM accounts") if scope in ("all", str(r["id"]))]
+    market = Market.load(conn)
+    _, history = run(load_ops(conn, chosen, market), market, today.isoformat())
+    return period_days(history, key)
 
 
 def build(conn: sqlite3.Connection, scope: str, range_name: str, today: date) -> dict:
@@ -50,8 +58,14 @@ def build(conn: sqlite3.Connection, scope: str, range_name: str, today: date) ->
     last_day = _last_quote_day(ledger, market, key)
     positions = _positions(ledger, market, instruments, accounts, key, last_day)
 
+    account = next((a for a in accounts if a["id"] == chosen[0]), None) if len(chosen) == 1 else None
+    leaving = None
+    if account and account["type"] in ("ike", "ikze"):
+        leaving = exit_tax(account["type"], history.value[-1], remaining_contributions(history), settings)
+
     return {
         "empty": False,
+        "exit": leaving,
         "today": key,
         "summary": _summary(ledger, history, positions, last_day),
         "positions": positions,
@@ -72,6 +86,8 @@ def build(conn: sqlite3.Connection, scope: str, range_name: str, today: date) ->
             "name": BENCHMARKS.get(symbol) or (instruments.get(symbol) or {}).get("name") or symbol,
             "twr": compared["twr"][-1] if compared else None,
             "same_flows_value": compared["same_flows_value"] if compared else None,
+            "first": compared["first"] if compared else None,
+            "last": compared["last"] if compared else None,
         },
         "dividends": _dividends(ops, instruments),
         "oversold": [{"symbol": s, "qty": q} for s, q in sorted(ledger.oversold.items())],
@@ -110,7 +126,7 @@ def _positions(
         quoted = market.price_pln(symbol, today)
         price_pln = ledger.price(market, symbol, today)
         value = qty * price_pln
-        change = change_pct = None
+        change = change_pct = before = now = None
         if last_day and quoted is not None:
             before = market.price_pln(symbol, _day_before(last_day))
             now = market.price_pln(symbol, last_day)
@@ -138,6 +154,8 @@ def _positions(
                 "gain_pct": value / cost - 1 if cost > EPS else None,
                 "day_change": change,
                 "day_pct": change_pct,
+                "day_price_before": before,
+                "day_price_now": now,
                 "dividends": ledger.dividends.get(symbol, 0.0),
                 "realised": ledger.realised.get(symbol, 0.0),
                 "accounts": [
@@ -159,7 +177,7 @@ def _summary(ledger: Ledger, history: History, positions: list[dict], last_day: 
     realised = sum(ledger.realised.values())
     income = {k: ledger.income.get(k, 0.0) for k in ("dividends", "interest", "taxes", "fees", "other")}
     explained = ledger.net_deposits + unrealised + realised + sum(income.values())
-    day_change = day_pct = None
+    day_change = day_pct = before = flows = None
     if last_day:
         index = bisect_left(history.days, last_day)
         if index > 0:
@@ -180,6 +198,8 @@ def _summary(ledger: Ledger, history: History, positions: list[dict], last_day: 
         "fx": value - explained,  # różnice kursowe od gotówki na rachunkach walutowych
         "day_change": day_change,
         "day_pct": day_pct,
+        "day_before": before,
+        "day_flows": flows,
         "last_day": last_day,
         "first_day": history.days[0],
     }

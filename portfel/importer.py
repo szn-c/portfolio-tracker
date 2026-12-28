@@ -18,7 +18,7 @@ from .engine import EPS, Ledger, Market, load_ops
 from .xtb import ParsedFile, XtbFormatError, parse_file
 
 log = logging.getLogger(__name__)
-TYPE_NAMES = {"ike": "IKE", "ikze": "IKZE", "zwykly": "Rachunek zwykły"}
+TYPE_NAMES = {"ike": "IKE", "ikze": "IKZE", "oki": "OKI", "zwykly": "Rachunek zwykły"}
 EXTENSIONS = {".xlsx", ".csv", ".zip"}
 MAX_UNPACKED = 100 * 1024 * 1024
 

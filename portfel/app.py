@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, limits, portfolio
+from . import __version__, limits, portfolio, taxes
 from .db import DEFAULT_SETTINGS, Database, get_settings, set_setting
 from .importer import AccountNeeded, FolderWatcher, import_file, unpack
 from .quotes import BENCHMARKS, QuoteUpdater, yahoo_symbol
@@ -35,7 +35,7 @@ Kind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
 class AccountBody(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    type: Literal["ike", "ikze", "zwykly"]
+    type: Literal["ike", "ikze", "oki", "zwykly"]
     number: str | None = Field(default=None, max_length=20)
     currency: str = Field(default="PLN", pattern="^[A-Z]{3}$")
 
@@ -58,6 +58,10 @@ class OpBody(BaseModel):
 class KindBody(BaseModel):
     kind: Kind
     whole_type: bool = False
+
+
+class ExemptBody(BaseModel):
+    exempt: bool
 
 
 class PriceBody(BaseModel):
@@ -143,7 +147,17 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
     @app.get("/api/limits")
     def get_limits() -> dict:
         with db.connect() as conn:
-            return limits.usage(conn, get_settings(conn), date.today())
+            today = date.today()
+            return {
+                **limits.usage(conn, get_settings(conn), today),
+                "exits": taxes.exits(conn, today),
+                "oki": taxes.oki(conn, today),
+            }
+
+    @app.get("/api/month")
+    def get_month(key: str, scope: str = "all") -> list[dict]:
+        with db.connect() as conn:
+            return portfolio.month(conn, scope, key, date.today())
 
     @app.post("/api/import")
     def post_import(file: UploadFile, account_id: int | None = Form(default=None)) -> dict:
@@ -315,6 +329,12 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
         refresh()
         return {"ok": True}
 
+    @app.put("/api/instruments/{symbol}/oki")
+    def set_exempt(symbol: str, body: ExemptBody) -> dict:
+        with db.connect() as conn:
+            conn.execute("UPDATE instruments SET oki_exempt = ? WHERE symbol = ?", (int(body.exempt), symbol))
+        return {"ok": True}
+
     @app.post("/api/instruments/{symbol}/price")
     def manual_price(symbol: str, body: PriceBody) -> dict:
         with db.connect() as conn:
@@ -337,6 +357,11 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
                 if number is None or not 0 <= number <= 100:
                     raise HTTPException(422, "Podaj procent od 0 do 100.")
                 body[key] = str(number)
+        if body.get("scale_income", "").strip():
+            number = parse_number(body["scale_income"])
+            if number is None or number < 0:
+                raise HTTPException(422, "Dochód wpisz jako kwotę, np. 85000.")
+            body["scale_income"] = str(number)
         if body.get("watch_dir") and not Path(body["watch_dir"]).expanduser().is_dir():
             raise HTTPException(422, "Nie ma takiego folderu na tym komputerze.")
         if "benchmark" in body:

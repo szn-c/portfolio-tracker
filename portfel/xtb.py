@@ -260,6 +260,8 @@ def parse_file(name: str, content: bytes, rules: dict[str, str] | None = None) -
             result.account_type = "ikze"
         elif re.search(r"\bike\b", types):
             result.account_type = "ike"
+        elif re.search(r"\boki\b", types):
+            result.account_type = "oki"
     return result
 
 
@@ -355,6 +357,8 @@ def _read_account(
         result.account_type = "ikze"
     elif "IKE" in words:
         result.account_type = "ike"
+    elif "OKI" in words:
+        result.account_type = "oki"
 
 
 def _looks_like_date(digits: str) -> bool:
@@ -374,7 +378,7 @@ def _read_ops(
 
     products = {str(cell(row, "product") or "").strip().upper() for row in rows[header_index + 1 :]} - {""}
     if result.account_type is None and "product" in columns:
-        result.account_type = next((p.lower() for p in ("IKZE", "IKE") if products == {p}), None)
+        result.account_type = next((p.lower() for p in ("IKZE", "IKE", "OKI") if products == {p}), None)
 
     seen: Counter[str] = Counter()
     unknown: Counter[str] = Counter()

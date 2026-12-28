@@ -47,7 +47,10 @@ Do internetu trafiają tylko symbole instrumentów, kody walut i zakres dat.
 - **Wyniki:** stopa zwrotu (TWR), stopa roczna od wpłat (XIRR), zmienność, wskaźnik Sharpe'a,
   największy spadek, porównanie z rynkiem, wyniki miesiąc po miesiącu.
 - **Operacje:** pełna historia z wyszukiwaniem, zmianą rodzaju i dodawaniem ręcznym.
-- **Dywidendy** i **IKE i IKZE** z wykorzystaniem rocznych limitów wpłat.
+- **Dywidendy** oraz **Limity i podatki:** limity wpłat na IKE i IKZE, podatek, gdyby wypłacić środki
+  dziś, i roczny podatek od aktywów na OKI (konta dostępne od 1 stycznia 2027).
+
+Wskaźniki procentowe można nacisnąć: pokażą wzór, dane i wyliczenie.
 
 Pozycję lub operację można przytrzymać palcem albo kliknąć prawym przyciskiem, żeby zobaczyć działania.
 
@@ -56,6 +59,9 @@ Pozycję lub operację można przytrzymać palcem albo kliknąć prawym przycisk
 - Wycena używa kursów zamknięcia i średnich kursów NBP, więc może się nieco różnić od xStation.
 - Otwarte pozycje CFD nie są wyceniane. Ich zamknięte wyniki wpływają na gotówkę i zysk.
 - To nie jest rozliczenie podatkowe: zysk nie jest liczony po kursach NBP z dnia poprzedzającego.
+- Podatki to szacunki, nie porada podatkowa. Zakładają zwrot przed 60. (IKE) lub 65. (IKZE) rokiem życia.
+- Stawkę OKI na 2028 rok i kolejne trzeba dopisać w `portfel/taxes.py`. O tym, które aktywa mają
+  zwolnienie, program orzeka wstępnie po rynku notowań; można to poprawić przy każdej spółce.
 - Limity IKE i IKZE są wpisane w `portfel/limits.py` do 2027 roku; kolejne lata trzeba dopisać.
 
 ## Aktualizacja
@@ -82,5 +88,6 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `portfel/importer.py` | zapis do bazy, obserwowanie folderu |
 | `portfel/quotes.py` | kursy i waluty |
 | `portfel/engine.py` | pozycje, historia wartości, wskaźniki |
+| `portfel/taxes.py` | podatek z IKE, IKZE i OKI |
 | `portfel/app.py` | lokalne API |
 | `portfel/static/` | interfejs bez kroku budowania |

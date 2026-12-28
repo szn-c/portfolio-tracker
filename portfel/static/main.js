@@ -7,7 +7,7 @@ const PAGES = [
   ['wyniki', 'Wyniki', 'chart'],
   ['operacje', 'Operacje', 'swap'],
   ['dywidendy', 'Dywidendy', 'coins', true],
-  ['limity', 'IKE i IKZE', 'shield', true],
+  ['limity', 'Limity i podatki', 'shield', true],
   ['dane', 'Dane', 'data', true],
 ];
 

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     id        INTEGER PRIMARY KEY,
     number    TEXT UNIQUE,
     name      TEXT NOT NULL,
-    type      TEXT NOT NULL DEFAULT 'zwykly' CHECK (type IN ('ike', 'ikze', 'zwykly')),
+    type      TEXT NOT NULL DEFAULT 'zwykly',
     currency  TEXT NOT NULL DEFAULT 'PLN'
 );
 
@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS instruments (
     currency     TEXT,
     asset_class  TEXT,
     error        TEXT,
-    updated_at   TEXT
+    updated_at   TEXT,
+    oki_exempt   INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS prices (
@@ -93,6 +94,7 @@ DEFAULT_SETTINGS = {
     "risk_free": "4.0",
     "ikze_self_employed": "0",
     "ikze_tax_rate": "12",
+    "scale_income": "",
     "watch_dir": "",
 }
 
@@ -106,6 +108,40 @@ class Database:
             conn.executescript(SCHEMA)
             if "position" not in {r["name"] for r in conn.execute("PRAGMA table_info(ops)")}:
                 conn.execute("ALTER TABLE ops ADD COLUMN position TEXT")
+            if "oki_exempt" not in {r["name"] for r in conn.execute("PRAGMA table_info(instruments)")}:
+                conn.execute("ALTER TABLE instruments ADD COLUMN oki_exempt INTEGER")
+        self._allow_new_account_types()
+
+    def _allow_new_account_types(self) -> None:
+        """Bazy sprzed wersji 0.3 dopuszczały tylko IKE, IKZE i rachunek zwykły.
+
+        SQLite nie umie usunąć takiego warunku, więc tabelę trzeba przepisać. Klucze obce są na
+        ten czas wyłączone, inaczej usunięcie starej tabeli skasowałoby operacje.
+        """
+        conn = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        try:
+            sql = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'accounts'").fetchone()[0]
+            if "CHECK" not in sql:
+                return
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """CREATE TABLE accounts_new (
+                       id INTEGER PRIMARY KEY, number TEXT UNIQUE, name TEXT NOT NULL,
+                       type TEXT NOT NULL DEFAULT 'zwykly', currency TEXT NOT NULL DEFAULT 'PLN')"""
+            )
+            conn.execute("INSERT INTO accounts_new SELECT id, number, name, type, currency FROM accounts")
+            conn.execute("DROP TABLE accounts")
+            conn.execute("ALTER TABLE accounts_new RENAME TO accounts")
+            if conn.execute("PRAGMA foreign_key_check").fetchone():
+                raise sqlite3.IntegrityError("Niespójne dane po aktualizacji bazy")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        finally:
+            conn.close()
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:

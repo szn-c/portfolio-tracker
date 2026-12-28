@@ -1,9 +1,10 @@
 import { api, closeSheet, fmt, h, holdable, icon, menu, menuButton, segmented, sheet, toast, tone, tonePct } from './ui.js';
+import { benchmarkPct, closedPct, dayPct, exitDetails, exitLine, explain, metricDetails, monthDetails, okiDetails, p2, positionCalculation, profitPct, tappable, yearDetails } from './explain.js';
 import { columnChart, legend, lineChart, tableButton } from './charts.js';
 
 const RANGES = [['1M', '1 mies.'], ['3M', '3 mies.'], ['YTD', 'Ten rok'], ['1R', '1 rok'], ['3L', '3 lata'], ['MAX', 'Całość']];
 export const TABLE = '(min-width: 1000px)', LIST_DETAIL = '(min-width: 1280px)';
-const TYPES = { ike: 'IKE', ikze: 'IKZE', zwykly: 'Rachunek zwykły' };
+const TYPES = { ike: 'IKE', ikze: 'IKZE', oki: 'OKI', zwykly: 'Rachunek zwykły' };
 const colored = (value, text, tag = 'span') => h(`${tag}.num${tone(value) && `.${tone(value)}`}`, text);
 const coloredPct = (value, tag = 'span') => h(`${tag}.num${tonePct(value) && `.${tonePct(value)}`}`, fmt.dpct(value));
 const rangePicker = (app) => segmented('Okres', RANGES, app.range, app.setRange);
@@ -28,8 +29,9 @@ export function pulpit(app) {
     ...problems(app),
     h('section.hero', { 'aria-label': 'Wartość portfela' },
       h('div.value', fmt.num(s.value, 0), h('small', ' zł')),
-      h('p', 'Zysk ', colored(s.profit, fmt.dzl(s.profit), 'b'), s.profit_pct !== null && [' (', coloredPct(s.profit_pct), ')'],
-        s.day_change !== null && [`. ${day} `, colored(s.day_change, fmt.dzl(s.day_change), 'b'), ' (', coloredPct(s.day_pct), ')'])),
+      h('p', 'Zysk ', colored(s.profit, fmt.dzl(s.profit), 'b'), s.profit_pct !== null && h('span.num', ' (', tappable(coloredPct(s.profit_pct), 'Zysk w procentach', () => profitPct(s)), ')'),
+        s.day_change !== null && [`. ${day} `, colored(s.day_change, fmt.dzl(s.day_change), 'b'), s.day_pct !== null && h('span.num', ' (', tappable(coloredPct(s.day_pct), 'Zmiana na ostatniej sesji', () => dayPct(s)), ')')]),
+      app.data.exit && h('p.small', tappable(h('span', exitLine(app.data.exit)), 'Podatek przy wypłacie teraz', () => exitDetails(app.data.exit)))),
     h('div.group', rangePicker(app), h('div.cols.two',
       h('section.panel',
         h('header', h('h2', 'Wartość i wpłaty'), tableButton('Wartość i wpłaty', series.days, lines, fmt.zl)),
@@ -146,7 +148,7 @@ export function pozycje(app) {
     closed.length > 0 && h('section.panel',
       h('h2', 'Sprzedane'),
       h('ul.rows', closed.map((c) => h('li',
-        h('div.main', h('b', c.name), h('small', `${fmt.dayShort(c.closed)}, ${fmt.qty(c.qty)} szt.`)),
+        h('button.main', { type: 'button', onclick: () => explain(c.name, closedPct(c)) }, h('b', c.name), h('small', `${fmt.dayShort(c.closed)}, ${fmt.qty(c.qty)} szt.`)),
         h('div'),
         h('div.end', colored(c.gain, fmt.dzl2(c.gain), 'b'), h('small', coloredPct(c.gain_pct))))))),
   ];
@@ -197,6 +199,7 @@ function positionDetails(app, p) {
       p.dividends !== 0 && row('Dywidendy po podatku', fmt.dzl2(p.dividends)),
       p.realised !== 0 && row('Zysk ze sprzedanych sztuk', fmt.dzl2(p.realised)),
       app.scope === 'all' && p.accounts.length > 0 && row('Rachunki', p.accounts.map((a) => (p.accounts.length > 1 ? `${a.name}: ${fmt.qty(a.qty)}` : a.name)).join(', '))),
+    positionCalculation(p, app.data.summary.value),
   ];
 }
 
@@ -211,52 +214,55 @@ export function wyniki(app) {
   const lines = [{ name: 'Portfel', color: '--series-1', values: series.twr }];
   if (series.benchmark) lines.push({ name: b.name, color: '--series-2', values: series.benchmark });
   const same = app.range === 'MAX' && b.same_flows_value ? app.data.summary.value - b.same_flows_value : null;
-  const stat = (name, value, text) =>
-    h('button', { type: 'button', onclick: () => sheet(name, h('p', text)) }, h('span', name), h('b', value));
+  const stat = (name, value, key) =>
+    h('button', { type: 'button', 'aria-haspopup': 'dialog', onclick: () => explain(name, metricDetails[key](m)) }, h('span', name), h('b', value));
   return [
     h('div.group', rangePicker(app), h('section.stats', { 'aria-label': 'Wskaźniki' },
-      stat('Stopa zwrotu', coloredPct(m.twr), 'Wynik samych inwestycji, bez wpływu tego, kiedy i ile wpłacasz (TWR). Tę liczbę porównuj z indeksami i funduszami.'),
-      stat('Rocznie od wpłat', m.xirr === null ? '–' : coloredPct(m.xirr), `Średnia roczna stopa, jaką zarobiły Twoje pieniądze, z uwzględnieniem dat i kwot wpłat (XIRR).${m.days < 365 ? ' Okres jest krótszy niż rok, więc wynik przeliczony na rok może być mylący.' : ''}`),
-      stat('Zysk', colored(m.profit, fmt.dzl(m.profit)), 'Zmiana wartości w wybranym okresie po odjęciu wpłat i dodaniu wypłat.'),
-      stat('Największy spadek', fmt.pct(m.max_drawdown), m.max_drawdown_to ? `Najgłębszy spadek od szczytu do dołka: od ${fmt.day(m.max_drawdown_from)} do ${fmt.day(m.max_drawdown_to)}. Teraz portfel jest ${fmt.pct(-m.current_drawdown)} poniżej ostatniego szczytu.` : 'W tym okresie portfel nie spadł poniżej punktu startu.'),
-      stat('Zmienność', m.volatility === null ? '–' : fmt.pct(m.volatility), 'Jak mocno wahają się dzienne wyniki, w skali roku. Szerokie indeksy akcji mają zwykle kilkanaście procent. Potrzeba co najmniej 60 sesji.'),
-      stat('Wskaźnik Sharpe’a', m.sharpe === null ? '–' : fmt.num(m.sharpe), `Zysk ponad stopę wolną od ryzyka (${fmt.num(+app.state.settings.risk_free, 1)}%) podzielony przez zmienność. Im wyżej, tym lepiej opłacone ryzyko; poniżej zera bezpieczna lokata dałaby więcej.`))),
+      stat('Stopa zwrotu', coloredPct(m.twr), 'twr'),
+      stat('Rocznie od wpłat', m.xirr === null ? '–' : coloredPct(m.xirr), 'xirr'),
+      stat('Zysk', colored(m.profit, fmt.dzl(m.profit)), 'profit'),
+      stat('Największy spadek', fmt.pct(m.max_drawdown), 'drawdown'),
+      stat('Zmienność', m.volatility === null ? '–' : fmt.pct(m.volatility), 'volatility'),
+      stat('Wskaźnik Sharpe’a', m.sharpe === null ? '–' : fmt.num(m.sharpe), 'sharpe')),
+      h('p.muted.small', 'Naciśnij wskaźnik, rok lub miesiąc, żeby zobaczyć wzór i wyliczenie.')),
     h('section.panel',
       h('header', h('h2', 'Portfel na tle rynku'), tableButton('Portfel na tle rynku', series.days, lines, fmt.dpct)),
       lines.length > 1 && legend(lines),
       lineChart({ label: 'Stopa zwrotu portfela i benchmarku', days: series.days, series: lines, format: fmt.dpct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 280, zero: true }),
       !series.benchmark ? h('p.muted', `Brak notowań dla porównania (${b.symbol}).`)
-        : same !== null && h('p', 'Te same wpłaty ulokowane w ', h('b', b.symbol), ' byłyby dziś warte ', h('b.num', fmt.zl(b.same_flows_value)), ', czyli o ', h('b.num', fmt.zl(Math.abs(same))), same >= 0 ? ' mniej niż portfel.' : ' więcej niż portfel.')),
+        : same !== null && h('p', 'Te same wpłaty ulokowane w ', h('b', b.symbol), ' byłyby dziś warte ', h('b.num', fmt.zl(b.same_flows_value)), ', czyli o ', h('b.num', fmt.zl(Math.abs(same))), same >= 0 ? ' mniej niż portfel.' : ' więcej niż portfel.'),
+      series.benchmark && h('p', `${b.symbol} w tym okresie: `, tappable(coloredPct(b.twr), `Stopa zwrotu ${b.symbol}`, () => benchmarkPct(b, m.explain)))),
     h('div.cols.even',
       h('section.panel',
         h('header', h('h2', 'Spadek od szczytu'), tableButton('Spadek od szczytu', series.days, [{ name: 'Spadek', values: series.drawdown }], fmt.pct)),
         lineChart({ label: 'Spadek od ostatniego szczytu', days: series.days, series: [{ name: 'Poniżej szczytu', color: '--series-1', values: series.drawdown, area: true }], format: fmt.pct, axis: (v) => `${fmt.num(v * 100, 0)}%`, height: 200, zero: true })),
       yearly(periods)),
-    monthly(periods),
+    monthly(app, periods),
   ];
 }
 
 function yearly(periods) {
   const rows = Object.entries(periods.years).reverse();
   return h('section.panel', h('h2', 'Rok po roku'),
-    h('dl.sum', rows.map(([year, value]) => h('div', h('dt', year), h('dd', coloredPct(value))))));
+    h('dl.sum', rows.map(([year, value]) => h('div', h('dt', year), h('dd', h('button.tap', { type: 'button', 'aria-label': `${year}: ${fmt.dpct(value)}. Pokaż wyliczenie`, onclick: () => yearDetails(year, periods) }, coloredPct(value)))))));
 }
 
-function monthly({ months, years }) {
+function monthly(app, periods) {
+  const { months, years } = periods;
   const names = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
   const strongest = Math.max(0.02, ...Object.values(months).map(Math.abs));
-  const cell = (value) => {
+  const cell = (value, key) => {
     if (value === undefined) return h('td', '');
     const weight = 8 + Math.round((Math.abs(value) / strongest) * 42);
     const flat = Math.abs(value) < 0.0005;
-    return h('td', { style: { background: flat ? 'var(--raised)' : `color-mix(in srgb, ${value > 0 ? '#059669' : '#be123c'} ${weight}%, var(--raised))` } }, fmt.dpct(value).replace(/\s?%/, ''));
+    return h('td', { style: { background: flat ? 'var(--raised)' : `color-mix(in srgb, ${value > 0 ? '#059669' : '#be123c'} ${weight}%, var(--raised))` } }, h('button', { type: 'button', 'aria-label': `${fmt.month(key)}: ${fmt.dpct(value)}. Pokaż wyliczenie`, onclick: () => monthDetails(app, key, value) }, fmt.dpct(value).replace(/\s?%/, '')));
   };
   return h('section.panel', h('h2', 'Miesiąc po miesiącu, w procentach'),
     h('div.scroll', h('table.heat',
       h('thead', h('tr', h('th', 'Rok'), names.map((n) => h('th', n)), h('th', 'Cały rok'))),
       h('tbody', Object.keys(years).reverse().map((year) => h('tr', h('th', year),
-        names.map((_, i) => cell(months[`${year}-${String(i + 1).padStart(2, '0')}`])),
-        h('td.year', coloredPct(years[year]))))))));
+        names.map((_, i) => cell(months[`${year}-${String(i + 1).padStart(2, '0')}`], `${year}-${String(i + 1).padStart(2, '0')}`)),
+        h('td.year', h('button', { type: 'button', onclick: () => yearDetails(year, periods) }, coloredPct(years[year])))))))));
 }
 
 // Dywidendy
@@ -294,7 +300,7 @@ export function dywidendy(app) {
   ];
 }
 
-// IKE i IKZE
+// Limity i podatki
 
 export async function limity(app) {
   const data = await api('limits');
@@ -311,20 +317,81 @@ export async function limity(app) {
       free === null ? h('p', `Wpłacono ${fmt.zl2(now.paid)}. Nie znam limitu na ${year} rok.`) : [
         h('div', h('div.big.num', free ? fmt.zl2(free) : 'Limit wykorzystany'),
           h('p.muted', over ? `Wpłaty przekraczają limit o ${fmt.zl2(now.paid - now.limit)}.` : free ? `możesz jeszcze wpłacić. ${left === 0 ? 'Dziś ostatni dzień roku.' : `Do końca roku: ${left} dni.`}` : `Nowy limit od 1 stycznia ${year + 1}.`)),
-        h(`div.meter${free ? '' : '.full'}`, { role: 'meter', 'aria-label': `Wykorzystanie limitu ${name}`, 'aria-valuemin': 0, 'aria-valuemax': now.limit, 'aria-valuenow': Math.min(now.paid, now.limit) },
-          h('i', { style: { width: `${Math.min(100, (now.paid / now.limit) * 100)}%` } })),
+        meter(`Wykorzystanie limitu ${name}`, now.paid, now.limit),
         h('dl.sum',
           h('div', h('dt', 'Wpłacono'), h('dd.num', fmt.zl2(now.paid))),
           h('div', h('dt', `Limit na ${year}`), h('dd.num', fmt.zl2(now.limit))),
           next !== null && h('div', h('dt', `Limit na ${year + 1}`), h('dd.num', fmt.zl2(next))),
           kind === 'ikze' && h('div', h('dt', `Ulga w PIT za ${year} (stawka ${fmt.num(data.tax_rate, 0)}%)`), h('dd.num', `ok. ${fmt.zl(Math.min(now.paid, now.limit) * data.tax_rate / 100)}`)))],
+      data.exits.filter((x) => x.kind === kind).map((x) => exitPanel(x, accounts.length > 1)),
       years.length > 1 && h('details', h('summary', 'Poprzednie lata'),
         h('dl.sum', years.filter((y) => y.year !== year).map((y) => h('div', h('dt', y.year), h('dd.num', `${fmt.zl(y.paid)} z ${fmt.zl(y.limit)}`))))));
   };
   return [
     h('div.cols.even', card('ike'), card('ikze')),
-    h('p.muted.small', 'Liczę wpłaty i przelewy przychodzące na rachunek. Przeniesienie środków z innej instytucji nie zużywa limitu: oznacz je w Operacjach jako „Przeniesienie z innej instytucji”.'),
+    okiCard(app, data.oki),
+    h('p.muted.small', 'Podatki to szacunki na podstawie wczytanych operacji i dzisiejszych kursów, nie porada podatkowa. Do limitów liczę wpłaty i przelewy przychodzące. Przeniesienie środków z innej instytucji nie zużywa limitu: oznacz je w Operacjach jako „Przeniesienie z innej instytucji”.'),
   ];
+}
+
+const meter = (label, value, limit, done = true) =>
+  h(`div.meter${done && value >= limit ? '.full' : ''}`, { role: 'meter', 'aria-label': label, 'aria-valuemin': 0, 'aria-valuemax': limit, 'aria-valuenow': Math.min(value, limit) },
+    h('i', { style: { width: `${Math.min(100, (value / limit) * 100)}%` } }));
+
+function exitPanel(x, named) {
+  const line = (name, value, strong) => h(strong ? 'div.total' : 'div', h('dt', name), h('dd.num', value));
+  return h('section.calc',
+    h('h3', `Gdyby wypłacić wszystko dziś${named ? `: ${x.name}` : ''}`),
+    h('dl.sum', line('Wartość konta', fmt.zl2(x.value)), line('Podatek', h('span.down', x.tax ? `−${fmt.zl2(x.tax)}` : fmt.zl2(0))), line('Zostaje na rękę', fmt.zl2(x.net), true)),
+    h('p.muted.small', x.kind === 'ike' ? 'Dotyczy zwrotu przed 60. rokiem życia. Później wypłata jest bez podatku.' : `Dotyczy zwrotu przed 65. rokiem życia. Później 10%, dziś byłoby to ${fmt.zl(x.retirement_tax)}.`),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => explain('Podatek przy wypłacie teraz', exitDetails(x)) }, 'Pokaż wyliczenie'));
+}
+
+function okiCard(app, o) {
+  const rules = h('details', h('summary', 'Zasady OKI'),
+    h('ul.plain',
+      h('li', 'Bez podatku od zysków i dywidend, bez limitu wpłat i bez warunku wieku przy wypłacie.'),
+      h('li', 'Zamiast tego podatek od średniej wartości aktywów w roku. Do 100 tys. zł polskich aktywów jest bez podatku, w tym do 25 tys. zł oszczędności (lokaty, obligacje detaliczne).'),
+      h('li', 'Aktywa zagraniczne, np. akcje z USA i ETF na cały świat, nie mają zwolnienia: podatek liczy się od pierwszej złotówki.'),
+      h('li', 'Stawka na 2027 rok to 0,85%. Od 2028 roku będzie to 19% stopy referencyjnej NBP z 31 października poprzedniego roku.'),
+      h('li', 'Podatek za 2027 rok rozliczasz i płacisz samodzielnie do 31 maja 2028.')));
+  if (!o.accounts.length)
+    return h('section.panel', h('h2', 'OKI'),
+      h('p', o.has_account ? `Rachunek OKI jest gotowy, ale nie ma jeszcze operacji z ${o.year} roku.`
+        : o.started ? 'Nie masz tu rachunku OKI. Pojawi się po wczytaniu jego eksportu. Jeśli trafi na inny rodzaj konta, zmień go w zakładce Dane.'
+        : 'Osobiste Konta Inwestycyjne ruszają 1 stycznia 2027. Gdy założysz OKI w XTB, wczytaj eksport tak jak dla IKE, a podatek policzy się sam.'),
+      okiCalculator(o), rules);
+  return h('section.panel', h('h2', `OKI w ${o.year} roku`),
+    h('div', h('div.big.num', o.tax === null ? 'Brak stawki' : fmt.zl2(o.tax)),
+      h('p.muted', o.tax === null ? `Nie znam jeszcze stawki na ${o.year} rok.` : `szacowany podatek za ${o.year}, jeśli średnia się utrzyma.`)),
+    meter('Wykorzystanie zwolnienia OKI', o.average_exempt, o.exemption, false),
+    h('dl.sum',
+      h('div', h('dt', 'Średnia w zwolnieniu (limit 100 tys. zł)'), h('dd.num', fmt.zl2(o.average_exempt))),
+      h('div', h('dt', 'Średnia poza zwolnieniem'), h('dd.num', fmt.zl2(o.average_taxed)))),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => explain('Podatek od OKI', okiDetails(o)) }, 'Pokaż wyliczenie'),
+    o.symbols.length > 0 && h('details', h('summary', 'Które aktywa są w zwolnieniu'),
+      h('p.muted.small', 'To moja wstępna ocena według rynku notowań. Spółka z GPW z kapitałem w obcej walucie nie ma zwolnienia, więc porównaj z informacją od XTB i popraw, jeśli trzeba.'),
+      o.symbols.map((i) => h('label.check',
+        h('input', { type: 'checkbox', checked: i.exempt, onchange: act(async (e) => { await api(`instruments/${encodeURIComponent(i.symbol)}/oki`, { method: 'PUT', body: { exempt: e.target.checked } }); toast('Zapisano.'); app.render(); }) }),
+        h('span', `${i.name} (${i.symbol})`)))),
+    rules);
+}
+
+function okiCalculator(o) {
+  const rate = o.rate ?? 0.0085;
+  const polish = h('input', { inputmode: 'decimal', placeholder: 'Np. 120000' }), foreign = h('input', { inputmode: 'decimal', placeholder: 'Np. 30000' });
+  const out = h('p', { role: 'status' }, 'Wpisz kwoty, a policzę roczny podatek.');
+  const read = (input) => Number(input.value.replace(/\s/g, '').replace(',', '.'));
+  const draw = () => {
+    const a = read(polish), b = read(foreign);
+    if (!(a >= 0 && b >= 0)) return out.replaceChildren('Kwoty wpisz cyframi, np. 120000.');
+    const base = Math.max(0, a - o.exemption) + b;
+    out.replaceChildren(`(max(0; ${fmt.zl(a)} − ${fmt.zl(o.exemption)}) + ${fmt.zl(b)}) × ${p2(rate)} = `, h('b.num', `${fmt.zl(Math.round(base * rate))} rocznie`));
+  };
+  polish.addEventListener('input', draw);
+  foreign.addEventListener('input', draw);
+  return h('div.form', h('h3', 'Ile wyniósłby podatek'),
+    h('div.pair', h('label', 'Polskie aktywa, zł', polish), h('label', 'Zagraniczne aktywa, zł', foreign)), out);
 }
 
 // Operacje
@@ -581,6 +648,7 @@ function settingsPanel(app) {
         h('label', 'Stopa wolna od ryzyka, %', h('input', { inputmode: 'decimal', value: s.risk_free.replace('.', ','), onchange: save('risk_free') }), h('small', 'Do wskaźnika Sharpe’a. Wpisz np. oprocentowanie lokaty.'))),
       h('div.form',
         h('label', 'Twoja stawka PIT', h('select', { onchange: save('ikze_tax_rate') }, [['12', '12%'], ['19', '19% (podatek liniowy)'], ['32', '32%']].map(([k, name]) => h('option', { value: k, selected: +k === +s.ikze_tax_rate }, name)))),
+        h('label', 'Roczny dochód na skali, zł', h('input', { inputmode: 'decimal', value: s.scale_income.replace('.', ','), placeholder: 'Nieobowiązkowe', onchange: save('scale_income') }), h('small', 'Po odliczeniach. Potrzebny tylko do dokładnego podatku przy zwrocie z IKZE.')),
         h('label.check', h('input', { type: 'checkbox', checked: s.ikze_self_employed === '1', onchange: save('ikze_self_employed') }), h('span', 'Prowadzę działalność (wyższy limit IKZE)')))),
     h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'));
 }
