@@ -51,7 +51,7 @@ Specyfikacja wizualna aplikacji **Portfel**, przeznaczona dla osób rozwijający
 |---|---|---|---|
 | `--text` | `#171714` | `#F2F0EB` | Tekst główny, nagłówki, wartości |
 | `--text-2` | `#57554E` | `#A5A298` | Etykiety zestawień, opisy, nieaktywne pozycje nawigacji |
-| `--text-3` | `#8D8980` | `#706D64` | Opisy pomocnicze, daty, osie wykresów, placeholdery |
+| `--text-3` | `#6E6A61` | `#8F8C83` | Opisy pomocnicze, daty, osie wykresów, placeholdery; kontrast min. 4,5:1 na każdej powierzchni |
 | `--action` | `#1B1B18` | `#EFECE5` | Tło głównych przycisków (`.btn.primary`), aktywnej zakładki rachunku, `#toast` |
 | `--action-fg` | `#FAF9F6` | `#141412` | Tekst na tle `--action` |
 | `--action-hover` | `#30302B` | `#FFFFFF` | Stan hover dla `--action` |
@@ -134,7 +134,7 @@ Specyfikacja wizualna aplikacji **Portfel**, przeznaczona dla osób rozwijający
 
 - **Krzywa przejść:** `--ease: cubic-bezier(0.22, 1, 0.36, 1)`, krótkie czasy (`140–200 ms`). Wszystkie animacje i przejścia są wyłączane przy `@media (prefers-reduced-motion: reduce)`.
 - **Zanim zacommitujesz zmianę w UI, sprawdź:**
-  1. Czy widok wygląda dobrze i ma czytelny kontrast w **obu motywach** (Alabaster i Ciepły grafit)?
+  1. Czy widok wygląda dobrze i ma czytelny kontrast w **obu motywach** (Alabaster i Ciepły grafit)? Tekst: min. **4,5:1** względem tła, na którym stoi, także `--raised` i `--chosen`.
   2. Czy nie wprowadzono sztywnych kolorów HEX/RGB poza blokami tokenów w `app.css`?
   3. Czy wszystkie klikalne elementy mają min. `44 × 44 px`, a pola formularzy `16 px`?
   4. Czy wszystkie liczby finansowe mają `.num` oraz poprawny znak `+` / `−`?
