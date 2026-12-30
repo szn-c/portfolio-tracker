@@ -10,6 +10,8 @@ const PAGES = [
   ['limity', 'Limity i podatki', 'shield', true],
   ['dane', 'Dane', 'data', true],
 ];
+const HIDDEN = [['telefon', 'Telefon']]; // wejście z zakładki Dane albo ze start-telefon.bat
+const ALL = [...PAGES, ...HIDDEN];
 
 export const app = {
   state: null,
@@ -84,23 +86,49 @@ function drawTop() {
 let ticket = 0;
 async function render() {
   const mine = ++ticket;
-  app.page = PAGES.some((p) => p[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'pulpit';
+  if (location.hash.startsWith('#kod=')) return signIn(location.hash.slice(5));
+  app.page = ALL.some((p) => p[0] === location.hash.slice(1)) ? location.hash.slice(1) : 'pulpit';
   drawNav();
   $('view').classList.add('loading');
   try {
     if (!app.state) app.state = await api('state');
     drawTop();
-    const needsData = !['operacje', 'limity', 'dane'].includes(app.page);
+    const needsData = !['operacje', 'limity', 'dane', 'telefon'].includes(app.page);
     if (needsData) app.data = await api(`portfolio?scope=${app.scope}&range=${app.range}`);
     const content = needsData && app.data.empty ? views.welcome(app) : await views[app.page](app);
     if (mine !== ticket) return;
     $('view').replaceChildren(...[app.state.demo && demoNotice(), content].flat().filter(Boolean));
-    document.title = `${PAGES.find((p) => p[0] === app.page)[1]} – Portfel`;
+    document.title = `${ALL.find((p) => p[0] === app.page)[1]} – Portfel`;
   } catch (error) {
+    if (error.status === 401) return askForCode();
     if (mine === ticket) $('view').replaceChildren(h('div.panel', h('h2', 'Nie udało się wczytać danych'), h('p', error.message), h('button.btn', { type: 'button', onclick: reload }, 'Spróbuj ponownie')));
   } finally {
     if (mine === ticket) $('view').classList.remove('loading');
   }
+}
+
+/** Telefon bez ważnego kodu widzi tylko to pole. */
+function askForCode(message) {
+  ticket++;
+  app.state = null;
+  document.body.classList.add('locked');
+  $('top').replaceChildren();
+  $('view').replaceChildren(views.login(signIn, message));
+  $('view').classList.remove('loading');
+  document.title = 'Portfel';
+}
+
+async function signIn(code) {
+  // Kod nie może zostać w historii przeglądarki ani w zakładce.
+  if (location.hash.startsWith('#kod=')) history.replaceState(null, '', '#pulpit');
+  try {
+    await api('login', { method: 'POST', body: { code: decodeURIComponent(code) } });
+  } catch (error) {
+    // Na komputerze kod jest zbędny, więc jego odrzucenie niczego nie zmienia.
+    if (error.status !== 404) return askForCode(error.message);
+  }
+  document.body.classList.remove('locked');
+  return render();
 }
 
 const demoNotice = () => h('p.notice.info', 'Portfel przykładowy. Operacje i kursy są zmyślone.');
@@ -128,7 +156,9 @@ async function poll() {
       app.state.quotes = next.quotes;
       drawTop();
     }
-  } catch { /* program zamknięty; kolejna próba za chwilę */ }
+  } catch (error) {
+    if (error.status === 401 && app.state) askForCode();
+    /* program zamknięty; kolejna próba za chwilę */ }
   timer = setTimeout(poll, app.state?.quotes.running ? 1500 : 10000);
 }
 

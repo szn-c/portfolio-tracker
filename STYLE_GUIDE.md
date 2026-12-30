@@ -70,6 +70,7 @@ Specyfikacja wizualna aplikacji **Portfel**, przeznaczona dla osób rozwijający
 | `--info-bg` / `--info-fg` | `#EEF3F4` / `#214854` | `#182327` / `#C3DCE4` | Baner informacyjny (`.notice.info`), aktywny stan strefy upuszczania `.drop.over` |
 | `--danger-bg` / `--danger-fg` | `#F9EAE9` / `#993432` | `#311919` / `#F2A8A6` | Przyciski destrukcyjne (`.btn.danger`) |
 | `--heat-up-rgb` / `--heat-down-rgb` | `29, 117, 82` / `181, 73, 71` | `82, 171, 133` / `217, 115, 112` | Intensywność komórek mapy ciepła (`rgba(..., 0.06–0.30)`) |
+| `--qr-ink` / `--qr-paper` | `#171714` / `#FFFFFF` | bez zmian | Kod QR (`.qr`): zawsze ciemny na białym, żeby aparat go odczytał |
 
 ---
 

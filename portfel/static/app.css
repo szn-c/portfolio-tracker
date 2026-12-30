@@ -46,6 +46,10 @@
   --dim: rgba(23, 23, 20, 0.36);
   --heat-up-rgb: 29, 117, 82;
   --heat-down-rgb: 181, 73, 71;
+
+  /* Kod QR: te same kolory w obu motywach, żeby aparat go odczytał */
+  --qr-ink: #171714;
+  --qr-paper: #FFFFFF;
 }
 
 :root[data-theme="dark"] {
@@ -142,7 +146,7 @@ a { color: var(--link); }
 
 #page { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 #top {
-  position: sticky; top: 0; z-index: 9; display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  position: sticky; top: 0; z-index: 9; display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
   background: color-mix(in srgb, var(--night) 86%, transparent);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--divider);
@@ -381,6 +385,14 @@ details > summary::after { content: "+"; margin-left: auto; font-size: 20px; fon
 details[open] > summary::after { content: "–"; }
 details > summary > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .warns { display: grid; gap: 4px; font-size: 14px; color: var(--warn); }
+
+/* Telefon: kod QR i logowanie */
+.qr { width: min(100%, 260px); justify-self: center; border-radius: 12px; background: var(--qr-paper); fill: var(--qr-ink); }
+.login { width: 100%; max-width: 420px; justify-self: center; }
+.login input { text-transform: uppercase; letter-spacing: .08em; }
+.locked #nav, .locked #top { display: none; }
+.locked #page { margin: 0; padding: 0; }
+.locked main { padding-top: max(32px, env(safe-area-inset-top)); }
 
 /* Panel boczny, menu, komunikat */
 #dim { position: fixed; inset: 0; z-index: 20; background: var(--dim); backdrop-filter: blur(2px); }

@@ -1,4 +1,8 @@
-"""Lokalny serwer: API i pliki interfejsu. Nasłuchuje wyłącznie na tym komputerze."""
+"""Lokalny serwer: API i pliki interfejsu.
+
+Domyślnie dostępny wyłącznie na tym komputerze. W trybie na telefon wpuszcza też urządzenia
+z sieci domowej, ale dopiero po podaniu kodu.
+"""
 
 from __future__ import annotations
 
@@ -20,16 +24,19 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from . import __version__, limits, portfolio, taxes
 from .db import DEFAULT_SETTINGS, Database, get_settings, set_setting
 from .importer import AccountNeeded, FolderWatcher, import_file, unpack
+from .phone import COOKIE, COOKIE_AGE, PhoneAccess
 from .quotes import BENCHMARKS, QuoteUpdater, yahoo_symbol
 from .xtb import KINDS, TRADE, XtbFormatError, parse_number
 
 STATIC = Path(__file__).parent / "static"
 # Rejestr Windows potrafi opisać .js jako zwykły tekst, a przeglądarka odrzuca wtedy skrypty.
-for extension, mime in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml")):
+for extension, mime in ((".js", "text/javascript"), (".css", "text/css"), (".svg", "image/svg+xml"),
+                        (".webmanifest", "application/manifest+json")):
     mimetypes.add_type(mime, extension)
 MAX_UPLOAD = 30 * 1024 * 1024
 OUTGOING = {"buy", "withdrawal", "tax", "interest_tax", "fee"}
 INCOMING = {"sell", "deposit", "transfer_in", "dividend", "interest"}
+LOCAL = {"127.0.0.1", "::1"}
 Kind = Literal[tuple(KINDS)]  # type: ignore[valid-type]
 
 
@@ -60,6 +67,10 @@ class KindBody(BaseModel):
     whole_type: bool = False
 
 
+class LoginBody(BaseModel):
+    code: str = Field(max_length=40)
+
+
 class ExemptBody(BaseModel):
     exempt: bool
 
@@ -74,7 +85,7 @@ class InstrumentBody(BaseModel):
     currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
 
 
-def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -> FastAPI:
+def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, phone: PhoneAccess | None = None) -> FastAPI:
     db = Database(data_dir / "portfel.db")
     inbox = data_dir / "import"
     inbox.mkdir(parents=True, exist_ok=True)
@@ -94,7 +105,12 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
     app.state.db, app.state.updater, app.state.watcher = db, updater, watcher
 
     # Strony otwarte w tej samej przeglądarce nie mogą czytać ani zmieniać danych portfela.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+    hosts = ["127.0.0.1", "localhost", "testserver"] + ([phone.address] if phone else [])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+
+    def is_remote(request: Request) -> bool:
+        """Czy pyta inne urządzenie. Liczy się adres połączenia, nie nagłówki, które można podrobić."""
+        return phone is not None and (request.client is None or request.client.host not in LOCAL)
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
@@ -102,14 +118,46 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
         if request.method not in ("GET", "HEAD") and origin:
             if urlsplit(origin).netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "Żądanie z innej strony odrzucone."}, 403)
+        path = request.url.path
+        if is_remote(request) and path.startswith("/api/") and path != "/api/login":
+            if not phone.valid(request.cookies.get(COOKIE)):
+                return JSONResponse({"detail": "Podaj kod dostępu."}, 401)
+            # Rzeczy, które dotyczą samego komputera albo całej bazy naraz, zostają na komputerze.
+            if path in ("/api/backup", "/api/phone", "/api/phone/reset"):
+                return JSONResponse({"detail": "To można zrobić tylko na komputerze."}, 403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-cache"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
+    @app.post("/api/login")
+    def login(body: LoginBody, request: Request) -> JSONResponse:
+        if phone is None:
+            raise HTTPException(404, "Tryb na telefon jest wyłączony.")
+        client = request.client.host if request.client else ""
+        token = phone.login(client, body.code)
+        if token is None:
+            wait = phone.wait_seconds(client)
+            raise HTTPException(*((429, f"Za dużo prób. Spróbuj za {wait} s.") if wait else (401, "Ten kod jest nieprawidłowy.")))
+        response = JSONResponse({"ok": True})
+        response.set_cookie(COOKIE, token, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/")
+        return response
+
+    @app.get("/api/phone")
+    def phone_info() -> dict:
+        return {"on": phone is not None, **(phone.describe() if phone else {})}
+
+    @app.post("/api/phone/reset")
+    def phone_reset() -> dict:
+        if phone is None:
+            raise HTTPException(404, "Tryb na telefon jest wyłączony.")
+        phone.reset()
+        return {"on": True, **phone.describe()}
+
     @app.get("/api/state")
-    def state() -> dict:
+    def state(request: Request) -> dict:
+        remote = is_remote(request)
         with db.connect() as conn:
             accounts = [
                 dict(r)
@@ -128,13 +176,18 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
             ).fetchone()
         return {
             "demo": demo,
-            "program": {"version": __version__, "data": str(data_dir.resolve())},
+            "remote": remote,
+            "program": {
+                "version": __version__,
+                "data": "" if remote else str(data_dir.resolve()),
+                "phone": phone is not None,
+            },
             "accounts": accounts,
             "imports": imports,
-            "settings": settings,
+            "settings": {**settings, "watch_dir": ""} if remote else settings,
             "kinds": KINDS,
             "benchmarks": BENCHMARKS,
-            "watch_dir": str(watcher.directory().resolve()),
+            "watch_dir": "" if remote else str(watcher.directory().resolve()),
             "quotes": updater.status,
             "version": f"{version[0]}|{version[1]}|{updater.status['finished_at']}",
         }
@@ -347,7 +400,9 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True) -
         return {"ok": True}
 
     @app.put("/api/settings")
-    def put_settings(body: dict[str, str]) -> dict:
+    def put_settings(body: dict[str, str], request: Request) -> dict:
+        if "watch_dir" in body and is_remote(request):
+            raise HTTPException(403, "Folder można zmienić tylko na komputerze.")
         unknown = body.keys() - DEFAULT_SETTINGS.keys()
         if unknown:
             raise HTTPException(422, f"Nieznane ustawienie: {', '.join(sorted(unknown))}")

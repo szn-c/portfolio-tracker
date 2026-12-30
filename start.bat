@@ -23,7 +23,7 @@ set "PY=python"
 :mampythona
 if not exist .venv\Scripts\python.exe goto instaluj
 if not exist .venv\zainstalowane.txt goto instaluj
-fc /b requirements.txt .venv\zainstalowane.txt >nul 2>nul
+.venv\Scripts\python.exe -c "import sys; from pathlib import Path as P; sys.exit(P('requirements.txt').read_bytes() != P('.venv/zainstalowane.txt').read_bytes())"
 if not errorlevel 1 goto start
 
 :instaluj

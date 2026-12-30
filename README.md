@@ -17,6 +17,17 @@ pod adresem <http://127.0.0.1:8420>. Okno programu musi zostać otwarte.
 
 Żeby najpierw obejrzeć program na zmyślonych danych: `start.bat --demo` lub `./start.sh --demo`.
 
+## Tracker na telefonie
+
+1. Zamknij zwykłe okno programu i uruchom `start-telefon.bat` (Mac i Linux: `./start.sh --telefon`).
+2. Gdy Windows zapyta o zaporę, zezwól dla sieci prywatnych.
+3. Zeskanuj telefonem kod QR ze strony. Telefon musi być w tym samym Wi-Fi co komputer.
+4. Żeby mieć ikonę, wybierz w Safari Udostępnij, potem „Do ekranu początkowego”.
+
+Komputer musi być włączony, a program uruchomiony. Bez kodu dostępu telefon nie zobaczy danych.
+Połączenie nie jest szyfrowane, więc używaj go tylko we własnym Wi-Fi i nie przekierowuj portu
+w routerze. Kod zmienisz w zakładce Dane, „Połącz telefon”; stare połączenia wtedy wygasną.
+
 ## Skąd biorą się dane
 
 XTB [wyłączyło swoje API 14 marca 2025](https://www.xtb.com/int/help-center/our-platforms-1/do-you-offer-api-1),
@@ -89,5 +100,6 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `portfel/quotes.py` | kursy i waluty |
 | `portfel/engine.py` | pozycje, historia wartości, wskaźniki |
 | `portfel/taxes.py` | podatek z IKE, IKZE i OKI |
+| `portfel/phone.py` | tryb na telefon i kod dostępu |
 | `portfel/app.py` | lokalne API |
 | `portfel/static/` | interfejs bez kroku budowania |

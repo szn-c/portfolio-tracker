@@ -490,6 +490,64 @@ function opForm(app, preset) {
 
 // Dane
 
+/** Kod QR rysowany jako SVG. Kolory są stałe w obu motywach, bo aparat potrzebuje ciemnego na jasnym. */
+function qrCode({ size, path }) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg'), dots = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`);
+  svg.setAttribute('class', 'qr');
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', 'Kod QR z adresem i kodem dostępu');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  dots.setAttribute('d', path);
+  svg.append(dots);
+  return svg;
+}
+
+export async function telefon(app) {
+  if (app.state.remote) return h('section.panel', h('h2', 'Telefon jest połączony'), h('p', 'Kod i dostęp zmienisz na komputerze, na którym działa program.'));
+  const info = await api('phone');
+  if (!info.on) return h('section.panel', h('h2', 'Tracker na telefonie'),
+    h('ol.steps',
+      h('li', h('span', 'Zamknij czarne okno programu.')),
+      h('li', h('span', 'Uruchom ', h('code', 'start-telefon.bat'), ' z tego samego folderu (Mac i Linux: ', h('code', './start.sh --telefon'), ').')),
+      h('li', h('span', 'Zeskanuj telefonem kod QR, który pokaże się na tej stronie.'))),
+    h('p.muted.small', 'Telefon musi być w tym samym Wi-Fi, a komputer włączony. Zwykły start.bat wpuszcza tylko ten komputer.'));
+  const reset = () => sheet('Zmienić kod dostępu?', h('p', 'Wszystkie połączone telefony stracą dostęp i będą musiały zeskanować nowy kod.'), [
+    h('button.btn', { type: 'button', onclick: closeSheet }, 'Zostaw'),
+    h('button.btn.primary', { type: 'button', onclick: act(async () => { await api('phone/reset', { method: 'POST' }); closeSheet(); toast('Zmieniono kod.'); app.render(); }) }, 'Zmień kod')]);
+  return h('div.cols.even',
+    h('section.panel', h('h2', 'Zeskanuj telefonem'),
+      qrCode(info.qr),
+      h('dl.sum', h('div', h('dt', 'Adres'), h('dd', h('code', info.url))), h('div', h('dt', 'Kod dostępu'), h('dd', h('code', info.code)))),
+      h('p.muted.small', 'Nie pokazuj tego ekranu innym: kod QR otwiera Twój portfel.')),
+    h('div.cols',
+      h('section.panel', h('h2', 'Krok po kroku'),
+        h('ol.steps',
+          h('li', h('span', 'Połącz telefon z tym samym Wi-Fi co komputer.')),
+          h('li', h('span', 'Skieruj aparat na kod QR i otwórz znaleziony adres.')),
+          h('li', h('span', 'Żeby mieć ikonę: w Safari wybierz Udostępnij, potem „Do ekranu początkowego”. Przy pierwszym otwarciu z ikony wpisz kod dostępu.')))),
+      h('section.panel', h('h2', 'Gdy telefon się nie łączy'),
+        h('ul.plain',
+          h('li', 'Zapora Windows: gdy zapyta o Pythona, zezwól dla sieci prywatnych.'),
+          h('li', 'W ustawieniach Wi-Fi na komputerze profil sieci powinien być „Prywatny”.'),
+          h('li', 'Sieć dla gości zwykle nie pozwala urządzeniom łączyć się ze sobą.'),
+          h('li', 'Adres komputera może się zmienić. Wtedy zeskanuj kod jeszcze raz.')),
+        h('p.muted.small', 'Połączenie nie jest szyfrowane, więc używaj go tylko we własnym, zaufanym Wi-Fi.'),
+        h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: reset }, 'Zmień kod dostępu'))));
+}
+
+export function login(submit, message) {
+  const input = h('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 12, placeholder: 'XXXX-XXXX', 'aria-describedby': 'login-help' });
+  const send = (event) => { event.preventDefault(); if (input.value.trim()) submit(encodeURIComponent(input.value)); else input.focus(); };
+  return h('form.panel.login', { onsubmit: send },
+    h('h2', 'Podaj kod dostępu'),
+    h('p', { id: 'login-help' }, 'Znajdziesz go na komputerze: w czarnym oknie programu i w zakładce Dane, pod przyciskiem „Połącz telefon”. Możesz też zeskanować kod QR.'),
+    message && h('p.down', { role: 'alert' }, message),
+    h('label', 'Kod', input),
+    h('button.btn.primary', { type: 'submit' }, 'Otwórz portfel'));
+}
+
 export async function dane(app) {
   const { state } = app;
   const instruments = await api('instruments');
@@ -498,10 +556,13 @@ export async function dane(app) {
   return [
     h('div.cols.even',
       h('section.panel', h('h2', 'Wczytaj eksport z XTB'), dropZone(app), exportSteps(), h('p.muted.small', 'Możesz wczytywać pliki z nakładającymi się okresami. Powtórzone operacje pomijam.')),
-      h('section.panel', h('h2', 'Folder, który sam się wczytuje'),
+      !state.remote && h('section.panel', h('h2', 'Folder, który sam się wczytuje'),
         h('p', 'Zapisz eksport w tym folderze, a nowe operacje pojawią się tu w ciągu pół minuty:'),
         h('p', h('code', state.watch_dir)),
         h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => folderForm(app) }, 'Zmień folder'))),
+    !state.remote && h('section.panel',
+      h('header', h('h2', 'Telefon'), h('button.btn', { type: 'button', onclick: () => app.go('telefon') }, icon('phone'), 'Połącz telefon')),
+      h('p', 'Otwórz tracker na telefonie w domowym Wi-Fi, po podaniu kodu dostępu.')),
     h('section.panel',
       h('header', h('h2', 'Rachunki'), h('button.btn', { type: 'button', onclick: () => accountForm(app, null) }, icon('plus'), 'Rachunek')),
       state.accounts.length ? h('ul.rows', state.accounts.map((a) => h('li',
@@ -516,7 +577,7 @@ export async function dane(app) {
     otherErrors.length > 0 && h('section.panel', h('h2', 'Ostatnie pobieranie kursów'), h('ul.warns', otherErrors.map((e) => h('li', e)))),
     settingsPanel(app),
     state.imports.length > 0 && h('section.panel', h('h2', 'Wczytane pliki'), state.imports.map((i) => importRow(i))),
-    h('p.muted.small', `Portfel ${state.program.version}. Dane: ${state.program.data}`),
+    h('p.muted.small', `Portfel ${state.program.version}.${state.program.data ? ` Dane: ${state.program.data}` : ''}`),
   ];
 }
 
@@ -659,7 +720,7 @@ function settingsPanel(app) {
         h('label', 'Twoja stawka PIT', h('select', { onchange: save('ikze_tax_rate') }, [['12', '12%'], ['19', '19% (podatek liniowy)'], ['32', '32%']].map(([k, name]) => h('option', { value: k, selected: +k === +s.ikze_tax_rate }, name)))),
         h('label', 'Roczny dochód na skali, zł', h('input', { inputmode: 'decimal', value: s.scale_income.replace('.', ','), placeholder: 'Nieobowiązkowe', onchange: save('scale_income') }), h('small', 'Po odliczeniach. Potrzebny tylko do dokładnego podatku przy zwrocie z IKZE.')),
         h('label.check', h('input', { type: 'checkbox', checked: s.ikze_self_employed === '1', onchange: save('ikze_self_employed') }), h('span', 'Prowadzę działalność (wyższy limit IKZE)')))),
-    h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'));
+    !app.state.remote && h('a.btn', { href: '/api/backup', download: true, style: { justifySelf: 'start' } }, icon('save'), 'Pobierz kopię danych'));
 }
 
 // Pierwsze uruchomienie
