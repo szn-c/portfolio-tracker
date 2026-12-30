@@ -100,9 +100,11 @@
 
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-html { height: 100%; }
+/* Kolumna siatki nie może urosnąć do szerokości treści: w Safari rozpychała całą stronę. */
+main, .group, .cols, .panel, .hero, .form, .calc, .formula, .field, #sheet > .body { grid-template-columns: minmax(0, 1fr); }
+html { height: 100%; overflow-x: clip; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; touch-action: manipulation; }
 body {
-  margin: 0; min-height: 100%; background: var(--night); color: var(--text);
+  margin: 0; min-height: 100%; overflow-x: clip; background: var(--night); color: var(--text);
   font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -158,6 +160,17 @@ a { color: var(--link); }
 #top .seg [aria-pressed="true"] { background: var(--action); color: var(--action-fg); box-shadow: none; }
 main { padding: 20px 16px 32px; display: grid; gap: 20px; max-width: 1160px; margin: 0 auto; }
 
+#top .account { position: relative; color: var(--action-fg); }
+#top .account select {
+  -webkit-appearance: none; appearance: none; width: auto; max-width: 100%; border: 0; border-radius: 999px;
+  padding: 0 36px 0 16px; background: var(--action); color: var(--action-fg); font-weight: 500; text-overflow: ellipsis;
+}
+#top .account option { background: var(--panel); color: var(--text); }
+#top .account::after {
+  content: ""; position: absolute; right: 16px; top: 50%; width: 7px; height: 7px; margin-top: -6px;
+  border: solid currentColor; border-width: 0 1.7px 1.7px 0; transform: rotate(45deg); pointer-events: none;
+}
+
 /* Przyciski i przełączniki */
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px;
@@ -188,7 +201,7 @@ main { padding: 20px 16px 32px; display: grid; gap: 20px; max-width: 1160px; mar
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 .group { display: grid; gap: 16px; }
-.group > .seg, .field > .seg { width: fit-content; max-width: 100%; }
+.group > .seg, .field > .seg { justify-self: start; max-width: 100%; }
 
 @media (hover: hover) {
   .btn:hover:not(:disabled) { background: var(--chosen); }
@@ -355,6 +368,7 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { border-color: var(--text); outline: none; }
 input::placeholder { color: var(--text-3); }
+input[type="date"] { -webkit-appearance: none; appearance: none; }
 input[type="checkbox"] { width: 22px; min-height: 22px; height: 22px; accent-color: var(--action); }
 label.check { grid-template-columns: auto 1fr; align-items: center; gap: 12px; min-height: 44px; }
 .form { display: grid; gap: 16px; align-content: start; }
@@ -394,6 +408,15 @@ details > summary > span:first-child { overflow: hidden; text-overflow: ellipsis
 .locked #page { margin: 0; padding: 0; }
 .locked main { padding-top: max(32px, env(safe-area-inset-top)); }
 
+/* Miesiące na telefonie: każdy rok jako siatka 4 × 3 zamiast szerokiej tabeli */
+.year-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.year-grid button {
+  min-height: 52px; border-radius: 8px; display: grid; place-items: center; align-content: center;
+  font-size: 13.5px; font-weight: 540; font-variant-numeric: tabular-nums lining-nums;
+}
+.year-grid small { font-size: 12px; font-weight: 400; color: var(--text-2); }
+.year-head { display: flex; justify-content: space-between; align-items: baseline; font-weight: 580; }
+
 /* Panel boczny, menu, komunikat */
 #dim { position: fixed; inset: 0; z-index: 20; background: var(--dim); backdrop-filter: blur(2px); }
 #sheet {
@@ -431,6 +454,35 @@ details > summary > span:first-child { overflow: hidden; text-overflow: ellipsis
 @keyframes pop { from { transform: scale(.94); opacity: .3; } }
 .loading { opacity: .5; transition: opacity .2s .15s; }
 
+#sheet > footer.close { display: none; }
+
+/* Telefon: przesuwanie tylko w pionie, wszystko mieści się w szerokości ekranu */
+@media (max-width: 639.98px) {
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; }
+  .group > .seg, .field > .seg { justify-self: stretch; }
+  .seg button { min-width: 0; padding: 0 2px; font-size: 13px; line-height: 1.2; white-space: normal; }
+  #top .seg { display: flex; overflow-x: auto; }
+  #top .seg button { padding: 0 14px; white-space: nowrap; }
+  .scroll { overflow-x: visible; }
+  #sheet .scroll, .panel .scroll { overflow-x: clip; }
+  th { white-space: normal; padding: 4px 6px 10px; vertical-align: bottom; }
+  td { padding: 0 6px; font-size: 13.5px; }
+  .filter { flex-wrap: wrap; }
+  .filter select { width: 100%; max-width: none; }
+  .btn { white-space: normal; }
+
+  /* Tabela z wieloma kolumnami staje się listą: dzień jako nagłówek, pod nim podpisane wartości */
+  .stack, .stack tbody { display: block; }
+  .stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px; padding: 12px 0; border-top: 1px solid var(--divider); }
+  .stack td { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; height: auto; padding: 0; border: 0; }
+  .stack td::before { content: attr(data-label); color: var(--text-3); font-size: 12.5px; }
+  .stack td:first-child { grid-column: 1 / -1; font-weight: 550; font-size: 14px; }
+  .stack td:first-child::before, .stack td[data-zero] { display: none; }
+
+  /* Zamykanie i zmiana rachunku w zasięgu kciuka */
+  #sheet > footer.close { display: flex; }
+}
 @media (min-width: 640px) {
   #nav {
     inset: 0 auto 0 0; width: 84px; flex-direction: column; gap: 4px; padding: 12px 8px;

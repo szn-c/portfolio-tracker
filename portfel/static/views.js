@@ -3,7 +3,7 @@ import { benchmarkPct, closedPct, dayPct, exitDetails, exitLine, explain, metric
 import { columnChart, legend, lineChart, tableButton } from './charts.js';
 
 const RANGES = [['1M', '1 mies.'], ['3M', '3 mies.'], ['YTD', 'Ten rok'], ['1R', '1 rok'], ['3L', '3 lata'], ['MAX', 'Całość']];
-export const TABLE = '(min-width: 1000px)', LIST_DETAIL = '(min-width: 1280px)';
+export const PHONE = '(max-width: 639.98px)', TABLE = '(min-width: 1000px)', LIST_DETAIL = '(min-width: 1280px)';
 const TYPES = { ike: 'IKE', ikze: 'IKZE', oki: 'OKI', zwykly: 'Rachunek zwykły' };
 const colored = (value, text, tag = 'span') => h(`${tag}.num${tone(value) && `.${tone(value)}`}`, text);
 const coloredPct = (value, tag = 'span') => h(`${tag}.num${tonePct(value) && `.${tonePct(value)}`}`, fmt.dpct(value));
@@ -251,20 +251,23 @@ function monthly(app, periods) {
   const { months, years } = periods;
   const names = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru'];
   const strongest = Math.max(0.02, ...Object.values(months).map(Math.abs));
-  const cell = (value, key) => {
-    if (value === undefined) return h('td', '');
-    const alpha = (0.06 + (Math.abs(value) / strongest) * 0.24).toFixed(2);
-    const flat = Math.abs(value) < 0.0005;
-    const style = flat
-      ? { background: 'var(--raised)', color: 'var(--text-3)' }
-      : { background: `rgba(var(${value > 0 ? '--heat-up-rgb' : '--heat-down-rgb'}), ${alpha})`, color: `var(${value > 0 ? '--up' : '--down'})` };
-    return h('td', { style }, h('button', { type: 'button', 'aria-label': `${fmt.month(key)}: ${fmt.dpct(value)}. Pokaż wyliczenie`, onclick: () => monthDetails(app, key, value) }, fmt.dpct(value).replace(/\s?%/, '')));
-  };
+  const shade = (value) => (Math.abs(value) < 0.0005
+    ? { background: 'var(--raised)', color: 'var(--text-3)' }
+    : { background: `rgba(var(${value > 0 ? '--heat-up-rgb' : '--heat-down-rgb'}), ${(0.06 + (Math.abs(value) / strongest) * 0.24).toFixed(2)})`, color: `var(${value > 0 ? '--up' : '--down'})` });
+  const button = (value, key, props, ...before) =>
+    h('button', { type: 'button', 'aria-label': `${fmt.month(key)}: ${fmt.dpct(value)}. Pokaż wyliczenie`, onclick: () => monthDetails(app, key, value), ...props }, ...before, fmt.dpct(value).replace(/\s?%/, ''));
+  const cell = (value, key) => (value === undefined ? h('td', '') : h('td', { style: shade(value) }, button(value, key)));
+  const keys = (year) => names.map((_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  if (matchMedia(PHONE).matches)
+    return h('section.panel', h('h2', 'Miesiąc po miesiącu, w procentach'),
+      Object.keys(years).reverse().map((year) => h('section.calc',
+        h('div.year-head', h('span', year), h('button.tap', { type: 'button', 'aria-label': `${year}: ${fmt.dpct(years[year])}. Pokaż wyliczenie`, onclick: () => yearDetails(year, periods) }, coloredPct(years[year]))),
+        h('div.year-grid', keys(year).map((key, i) => months[key] !== undefined && button(months[key], key, { style: shade(months[key]) }, h('small', names[i])))))));
   return h('section.panel', h('h2', 'Miesiąc po miesiącu, w procentach'),
     h('div.scroll', h('table.heat',
       h('thead', h('tr', h('th', 'Rok'), names.map((n) => h('th', n)), h('th', 'Cały rok'))),
       h('tbody', Object.keys(years).reverse().map((year) => h('tr', h('th', year),
-        names.map((_, i) => cell(months[`${year}-${String(i + 1).padStart(2, '0')}`], `${year}-${String(i + 1).padStart(2, '0')}`)),
+        keys(year).map((key) => cell(months[key], key)),
         h('td.year', h('button', { type: 'button', onclick: () => yearDetails(year, periods) }, coloredPct(years[year])))))))));
 }
 

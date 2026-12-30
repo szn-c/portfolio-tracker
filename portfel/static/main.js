@@ -49,7 +49,12 @@ function drawNav() {
   const more = h('button.more', { type: 'button', 'aria-haspopup': 'menu', 'aria-current': extra.includes(app.page) && 'page' }, icon('more'), 'Więcej');
   more.addEventListener('click', () => {
     const box = more.getBoundingClientRect();
-    menu(box.left + box.width / 2, box.top, 'Więcej', PAGES.filter((p) => p[3]).map(([page, name, glyph]) => [glyph, name, () => go(page)]));
+    const accounts = app.state?.accounts || [];
+    const scopes = accounts.length > 1 ? [['all', 'Wszystkie rachunki'], ...accounts.map((a) => [String(a.id), a.name])] : [];
+    menu(box.left + box.width / 2, box.top, 'Więcej', [
+      ...PAGES.filter((p) => p[3]).map(([page, name, glyph]) => [glyph, name, () => go(page)]),
+      ...scopes.map(([id, name]) => [id === app.scope ? 'check' : 'list', name, () => setScope(id)]),
+    ]);
   });
   $('nav').replaceChildren(h('div.brand', h('img', { src: 'icon.svg', alt: '' }), 'Portfel'), ...PAGES.map(link), more);
 }
@@ -81,6 +86,11 @@ function drawTop() {
       onclick: async () => { app.state.quotes = await api('quotes/refresh', { method: 'POST' }); drawTop(); poll(); },
     }, icon('refresh')),
   ].filter(Boolean));
+  // Zakładki, które się nie mieszczą, zastępuje lista, żeby nie trzeba było ich przesuwać w bok.
+  const tabs = $('top').querySelector('.seg');
+  if (tabs && tabs.scrollWidth > tabs.clientWidth + 1)
+    tabs.replaceWith(h('span.account', h('select', { 'aria-label': 'Rachunek', onchange: (e) => { e.target.blur(); setScope(e.target.value); } },
+      options.map(([value, name]) => h('option', { value, selected: value === app.scope }, name)))));
 }
 
 let ticket = 0;
@@ -165,5 +175,8 @@ async function poll() {
 theme.apply();
 theme.onSystemChange(() => { if (app.state) drawTop(); });
 for (const query of [views.TABLE, views.LIST_DETAIL]) matchMedia(query).addEventListener('change', () => app.page === 'pozycje' && render());
+matchMedia(views.PHONE).addEventListener('change', () => app.state && render());
+let lastWidth = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== lastWidth && app.state) { lastWidth = innerWidth; drawTop(); } });
 addEventListener('hashchange', () => { render().then(() => { scrollTo(0, 0); $('view').focus({ preventScroll: true }); }); });
 render().then(poll);

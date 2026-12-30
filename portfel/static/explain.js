@@ -7,7 +7,10 @@ const index = (v) => fmt.num(v, 4);
 const minus = (v) => (v < 0 ? `(${fmt.zl2(v)})` : fmt.zl2(v));
 
 const list = (rows) => h('dl.sum', rows.filter(Boolean).map(([name, value]) => h('div', h('dt', name), h('dd.num', value))));
-const table = (head, rows) => h('div.scroll', h('table', h('thead', h('tr', head.map((c) => h('th', c)))), h('tbody', rows.map((r) => h('tr', r.map((c) => h('td', c)))))));
+/** Od czterech kolumn w górę tabela na telefonie zamienia się w listę (.stack), a zera znikają. */
+const table = (head, rows) => h('div.scroll', h(head.length > 3 ? 'table.stack' : 'table',
+  h('thead', h('tr', head.map((c) => h('th', c)))),
+  h('tbody', rows.map((r) => h('tr', r.map((c, i) => h('td', { 'data-label': head[i], 'data-zero': c === '0,00' }, c)))))));
 
 /** Bloki objaśnienia. `steps` to kolejne linie rachunku, ostatnia jest wynikiem. */
 export function calculation({ text, formula, data, steps, more, note }) {

@@ -118,6 +118,12 @@ Specyfikacja wizualna aplikacji **Portfel**, przeznaczona dla osób rozwijający
 
 ---
 
+- **Telefon (`< 640px`):** przesuwanie wyłącznie w pionie.
+  - Siatki mają `grid-template-columns: minmax(0, 1fr)`. Bez tego Safari poszerza stronę do najszerszego elementu, a Chrome nie, więc test w samym Chrome tego nie pokaże.
+  - `.seg` dzieli szerokość po równo. Zakładki rachunków, które się nie mieszczą, zamieniają się w listę (`.account`).
+  - Tabela od czterech kolumn ma klasę `.stack` i staje się listą podpisanych wartości, a mapa miesięcy siatką 4 × 3 (`.year-grid`).
+  - Częste działania są u dołu: nawigacja, wybór rachunku w menu „Więcej” i przycisk „Zamknij” w panelach.
+
 ## 6. Wykresy i ikony
 
 - **Wykresy (`portfel/static/charts.js`):**
@@ -139,5 +145,5 @@ Specyfikacja wizualna aplikacji **Portfel**, przeznaczona dla osób rozwijający
   2. Czy nie wprowadzono sztywnych kolorów HEX/RGB poza blokami tokenów w `app.css`?
   3. Czy wszystkie klikalne elementy mają min. `44 × 44 px`, a pola formularzy `16 px`?
   4. Czy wszystkie liczby finansowe mają `.num` oraz poprawny znak `+` / `−`?
-  5. Czy widok dobrze układa się na telefonie (`< 640 px`) i szerokim ekranie (`>= 1280 px`)?
+  5. Czy widok dobrze układa się na telefonie (`< 640 px`, od 320 px, także w Safari i bez przesuwania w bok) i szerokim ekranie (`>= 1280 px`)?
   6. Czy strona ładuje się bez błędów w konsoli i bez naruszeń CSP (`default-src 'self'`)?

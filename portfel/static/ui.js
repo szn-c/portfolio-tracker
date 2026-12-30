@@ -18,6 +18,7 @@ const ICONS = {
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
   table: 'M4 5h16v14H4zM4 10h16M10 10v9',
   tag: 'M4 12V4h8l8 8-8 8zM8 8h.01',
+  check: 'm5 13 4 4L19 7',
   save: 'M12 4v12M7 11l5 5 5-5M4 20h16',
   phone: 'M8 3h8a1.500 1.500 0 0 1 1.500 1.500v15A1.500 1.500 0 0 1 16 21H8a1.500 1.500 0 0 1-1.500-1.500v-15A1.500 1.500 0 0 1 8 3M11 18h2',
   sun: 'M12 4v2M12 18v2M4 12h2M18 12h2M6.34 6.34l1.42 1.42M16.24 16.24l1.42 1.42M6.34 17.66l1.42-1.42M16.24 7.76l1.42-1.42M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
@@ -164,7 +165,8 @@ export function sheet(title, body, footer = []) {
   $('sheet').replaceChildren(
     h('header', heading, h('button.btn.icon.ghost', { type: 'button', 'aria-label': 'Zamknij', onclick: closeSheet }, icon('x'))),
     h('div.body', body),
-    ...(footer.length ? [h('footer', footer)] : []));
+    // Na telefonie krzyżyk jest poza zasięgiem kciuka, więc panel bez własnych przycisków dostaje „Zamknij” na dole.
+    footer.length ? h('footer', footer) : h('footer.close', h('button.btn', { type: 'button', onclick: closeSheet }, 'Zamknij')));
   $('sheet').hidden = false;
   dim();
   heading.focus({ preventScroll: true });
