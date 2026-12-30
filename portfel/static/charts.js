@@ -39,7 +39,13 @@ function dateTicks(days, width) {
   return ticks;
 }
 
-function showTip(x, y, title, rows) {
+// Podpowiedź należy do jednego wykresu i znika razem z nim. Samo `pointerleave` nie wystarcza:
+// nie przychodzi, gdy wykres zostanie przerysowany, zniknie z widoku albo kursor opuści okno.
+let tipOwner = null;
+
+function showTip(owner, x, y, title, rows) {
+  if (tipOwner && tipOwner.element !== owner.element) hideTip();
+  tipOwner = owner;
   const tip = $('tip');
   tip.replaceChildren(h('span', title), ...rows.map(([color, value, name]) =>
     h('div', color && h('span.key', { style: { borderColor: color } }), h('b', value), h('span', name))));
@@ -48,7 +54,22 @@ function showTip(x, y, title, rows) {
   tip.style.left = `${x + 16 + w > innerWidth - 8 ? Math.max(8, x - w - 16) : x + 16}px`;
   tip.style.top = `${Math.max(8, Math.min(innerHeight - tall - 8, y - tall / 2))}px`;
 }
-const hideTip = () => ($('tip').hidden = true);
+function hideTip() {
+  const owner = tipOwner;
+  tipOwner = null;
+  $('tip').hidden = true;
+  owner?.reset();
+}
+
+addEventListener('pointermove', (event) => {
+  // Podpowiedź otwarta klawiaturą zostaje, dopóki wykres ma fokus.
+  if (tipOwner && !tipOwner.keyboard && !tipOwner.element.contains(event.target)) hideTip();
+}, { capture: true, passive: true });
+addEventListener('scroll', () => tipOwner && hideTip(), { capture: true, passive: true });
+addEventListener('blur', () => hideTip());
+document.documentElement.addEventListener('pointerleave', () => hideTip());
+new MutationObserver(() => { if (tipOwner && !tipOwner.element.isConnected) hideTip(); })
+  .observe(document.body, { childList: true, subtree: true });
 
 /** Rysuje od nowa przy każdej zmianie szerokości. */
 function responsive(draw) {
@@ -118,25 +139,25 @@ export function lineChart({ label, days, series, format, axis = format, height =
     const dots = series.map((line) => s('circle', { r: 4.5, fill: css(line.color), stroke: 'var(--panel)', 'stroke-width': 2, visibility: 'hidden' }));
     svg.append(cross, ...dots);
     let at = days.length - 1;
+    const reset = () => { for (const mark of [cross, ...dots]) mark.setAttribute('visibility', 'hidden'); };
     const read = (index, clientY) => {
       at = Math.max(0, Math.min(days.length - 1, index));
       const x = X(at), box = svg.getBoundingClientRect();
       cross.setAttribute('x1', x); cross.setAttribute('x2', x);
       dots.forEach((dot, k) => { dot.setAttribute('cx', x); dot.setAttribute('cy', Y(series[k].values[at])); });
       for (const mark of [cross, ...dots]) mark.setAttribute('visibility', 'visible');
-      showTip(box.left + x, clientY ?? box.top + tall / 2, fmt.day(days[at]),
+      showTip({ element: svg, reset, keyboard: clientY === undefined }, box.left + x, clientY ?? box.top + tall / 2, fmt.day(days[at]),
         [...series.map((line) => [css(line.color), format(line.values[at]), line.name]), ...(extra ? extra(at) : [])]);
     };
-    const clear = () => { hideTip(); for (const mark of [cross, ...dots]) mark.setAttribute('visibility', 'hidden'); };
     const track = (event) => {
       const box = svg.getBoundingClientRect();
       read(Math.round(((event.clientX - box.left - left) / inner) * (days.length - 1)), event.clientY);
     };
     svg.addEventListener('pointermove', track);
     svg.addEventListener('pointerdown', track);
-    svg.addEventListener('pointerleave', clear);
-    svg.addEventListener('pointercancel', clear);
-    svg.addEventListener('blur', clear);
+    svg.addEventListener('pointerleave', hideTip);
+    svg.addEventListener('pointercancel', hideTip);
+    svg.addEventListener('blur', hideTip);
     svg.addEventListener('keydown', (event) => {
       const step = { ArrowLeft: -1, ArrowRight: 1, PageUp: -30, PageDown: 30 }[event.key];
       if (step) { event.preventDefault(); read(at + step); }
@@ -171,10 +192,10 @@ export function columnChart({ label, bars, format, height = 220 }) {
           : `M${x} ${y}H${x + thick}V${y + size}H${x}Z`,
       });
       const hit = s('rect', { x: middle - slot / 2, y: top, width: slot, height: tall, fill: 'transparent', tabindex: bar.value ? '0' : '-1', role: 'img', 'aria-label': `${bar.title}: ${format(bar.value)}` });
-      const show = () => { mark.setAttribute('fill-opacity', '1'); const box = hit.getBoundingClientRect(); showTip(box.left + box.width / 2, box.top + 24, bar.title, [[null, format(bar.value), '']]); };
-      const hide = () => { mark.setAttribute('fill-opacity', '0.82'); hideTip(); };
+      const reset = () => mark.setAttribute('fill-opacity', '0.82');
+      const show = (event) => { const box = hit.getBoundingClientRect(); showTip({ element: hit, reset, keyboard: event.type === 'focus' }, box.left + box.width / 2, box.top + 24, bar.title, [[null, format(bar.value), '']]); mark.setAttribute('fill-opacity', '1'); };
       hit.addEventListener('pointerenter', show); hit.addEventListener('focus', show);
-      hit.addEventListener('pointerleave', hide); hit.addEventListener('blur', hide);
+      hit.addEventListener('pointerleave', hideTip); hit.addEventListener('blur', hideTip);
       svg.append(mark, hit);
       if (i % every === 0) svg.append(s('text', { x: middle, y: height - 6, 'text-anchor': 'middle' }, bar.label));
     });
