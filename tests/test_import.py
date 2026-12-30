@@ -107,7 +107,7 @@ with zipfile.ZipFile(ZIP_2026, "w") as archive:
 
 @pytest.fixture
 def client(tmp_path):
-    with TestClient(create_app(tmp_path, background=False)) as test_client:
+    with TestClient(create_app(tmp_path, background_jobs=False)) as test_client:
         yield test_client
 
 
@@ -307,7 +307,7 @@ def test_static_files_have_proper_types(client):
 
 
 def test_folder_watcher(tmp_path):
-    app = create_app(tmp_path, background=False)
+    app = create_app(tmp_path, background_jobs=False)
     (tmp_path / "import" / "raport.xlsx").write_bytes(LEGACY)
     (tmp_path / "import" / "inny.xlsx").write_bytes(workbook(("x", [["a"]])))
     watcher = app.state.watcher
@@ -356,7 +356,7 @@ def test_updater_fetches_prices_and_currencies(tmp_path):
             return httpx.Response(200, json=yahoo_payload("USD"))
         return httpx.Response(404)
 
-    app = create_app(tmp_path, background=False)
+    app = create_app(tmp_path, background_jobs=False)
     app.state.updater.client = httpx.Client(transport=httpx.MockTransport(handler))
     with TestClient(app) as client:
         send(client, "a.xlsx", LEGACY)

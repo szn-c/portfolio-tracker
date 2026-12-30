@@ -96,6 +96,7 @@ DEFAULT_SETTINGS = {
     "ikze_tax_rate": "12",
     "scale_income": "",
     "watch_dir": "",
+    "phone_in_background": "1",
 }
 
 

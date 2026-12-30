@@ -94,6 +94,15 @@ function drawTop() {
 }
 
 let ticket = 0;
+/** Program wyłączony ze strony: nie ma już kogo pytać o dane. */
+app.stopped = () => {
+  ticket++;
+  clearTimeout(timer);
+  app.state = null;
+  document.body.classList.add('locked');
+  $('view').replaceChildren(views.stopped());
+};
+
 async function render() {
   const mine = ++ticket;
   if (location.hash.startsWith('#kod=')) return signIn(location.hash.slice(5));

@@ -39,7 +39,7 @@ echo.
 
 :start
 echo   [3/3] Uruchamiam. Strona otworzy sie sama w przegladarce.
-echo         To okno musi zostac otwarte. Zamkniecie okna wylacza program.
+if not "%~1"=="--w-tle" echo         To okno musi zostac otwarte. Zamkniecie okna wylacza program.
 echo.
 .venv\Scripts\python.exe -m portfel %*
 goto koniec

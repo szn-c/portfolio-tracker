@@ -510,10 +510,16 @@ function qrCode({ size, path }) {
 export async function telefon(app) {
   if (app.state.remote) return h('section.panel', h('h2', 'Telefon jest połączony'), h('p', 'Kod i dostęp zmienisz na komputerze, na którym działa program.'));
   const info = await api('phone');
+  if (!info.on && info.background) return h('section.panel', h('h2', 'Tracker na telefonie'),
+    h('p', 'Dostęp dla telefonu jest wyłączony. Włączysz go w zakładce Dane, w sekcji „Działanie w tle”.'),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => app.go('dane') }, 'Otwórz Dane'));
+  if (info.on && !info.url) return h('section.panel', h('h2', 'Czekam na domową sieć'),
+    h('p', 'Połącz komputer z tym samym Wi-Fi co telefon. Kod QR pojawi się tu po odświeżeniu.'),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: app.render }, 'Odśwież'));
   if (!info.on) return h('section.panel', h('h2', 'Tracker na telefonie'),
     h('ol.steps',
       h('li', h('span', 'Zamknij czarne okno programu.')),
-      h('li', h('span', 'Uruchom ', h('code', 'start-telefon.bat'), ' z tego samego folderu (Mac i Linux: ', h('code', './start.sh --telefon'), ').')),
+      h('li', h('span', 'Uruchom ', h('code', 'start-telefon.bat'), ' (jednorazowo) albo ', h('code', 'start-w-tle.bat'), ' (na stałe) z tego samego folderu. Mac i Linux: ', h('code', './start.sh --telefon'), '.')),
       h('li', h('span', 'Zeskanuj telefonem kod QR, który pokaże się na tej stronie.'))),
     h('p.muted.small', 'Telefon musi być w tym samym Wi-Fi, a komputer włączony. Zwykły start.bat wpuszcza tylko ten komputer.'));
   const reset = () => sheet('Zmienić kod dostępu?', h('p', 'Wszystkie połączone telefony stracą dostęp i będą musiały zeskanować nowy kod.'), [
@@ -540,6 +546,36 @@ export async function telefon(app) {
         h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: reset }, 'Zmień kod dostępu'))));
 }
 
+/** Autostart, dostęp dla telefonu i wyłączanie programu, który nie ma okna. */
+async function backgroundPanel(app) {
+  const state = await api('background');
+  if (!state.supported && !state.running) return null;
+  const change = (key) => act(async (event) => {
+    try {
+      await api('background', { method: 'PUT', body: { [key]: event.target.checked } });
+      toast('Zapisano ustawienie.');
+    } catch (error) {
+      event.target.checked = !event.target.checked;
+      throw error;
+    }
+  });
+  const toggle = (key, text, hint) => h('label.check', h('input', { type: 'checkbox', checked: state[key], onchange: change(key) }), h('span', text, hint && [h('br'), h('small', hint)]));
+  if (!state.running) return h('section.panel', h('h2', 'Działanie w tle'),
+    h('p', 'Tracker może działać bez czarnego okna i uruchamiać się razem z Windows. Zamknij to okno programu i uruchom ', h('code', 'start-w-tle.bat'), ' z tego samego folderu.'),
+    state.autostart && toggle('autostart', 'Uruchamiaj razem z Windows'));
+  const stop = () => sheet('Wyłączyć tracker?', h('p', 'Strona i telefon przestaną działać do następnego uruchomienia. Dane zostają bez zmian.'), [
+    h('button.btn', { type: 'button', onclick: closeSheet }, 'Zostaw'),
+    h('button.btn.primary', { type: 'button', onclick: act(async () => { await api('quit', { method: 'POST' }); closeSheet(); app.stopped(); }) }, 'Wyłącz tracker')]);
+  return h('section.panel', h('h2', 'Działanie w tle'),
+    h('p', 'Tracker działa bez okna, dopóki komputer jest włączony i nie śpi.'),
+    h('div', toggle('autostart', 'Uruchamiaj razem z Windows'),
+      toggle('phone', 'Wpuszczaj telefon z domowego Wi-Fi', 'Zawsze po podaniu kodu. Na laptopie wyłącz to przed połączeniem z obcą siecią.')),
+    h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: stop }, 'Wyłącz tracker'));
+}
+
+export const stopped = () => h('section.panel', { style: { maxWidth: '640px' } }, h('h2', 'Tracker jest wyłączony'),
+  h('p', 'Uruchomi się przy następnym starcie Windows, jeśli autostart jest włączony, albo po kliknięciu ', h('code', 'start-w-tle.bat'), '.'));
+
 export function login(submit, message) {
   const input = h('input', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', maxlength: 12, placeholder: 'XXXX-XXXX', 'aria-describedby': 'login-help' });
   const send = (event) => { event.preventDefault(); if (input.value.trim()) submit(encodeURIComponent(input.value)); else input.focus(); };
@@ -553,7 +589,7 @@ export function login(submit, message) {
 
 export async function dane(app) {
   const { state } = app;
-  const instruments = await api('instruments');
+  const [instruments, background] = await Promise.all([api('instruments'), state.remote ? null : backgroundPanel(app)]);
   const broken = instruments.filter((i) => i.error || !i.last_day);
   const otherErrors = state.quotes.errors.filter((e) => !broken.some((i) => e.startsWith(`${i.symbol}:`)));
   return [
@@ -563,6 +599,7 @@ export async function dane(app) {
         h('p', 'Zapisz eksport w tym folderze, a nowe operacje pojawią się tu w ciągu pół minuty:'),
         h('p', h('code', state.watch_dir)),
         h('button.btn', { type: 'button', style: { justifySelf: 'start' }, onclick: () => folderForm(app) }, 'Zmień folder'))),
+    background,
     !state.remote && h('section.panel',
       h('header', h('h2', 'Telefon'), h('button.btn', { type: 'button', onclick: () => app.go('telefon') }, icon('phone'), 'Połącz telefon')),
       h('p', 'Otwórz tracker na telefonie w domowym Wi-Fi, po podaniu kodu dostępu.')),

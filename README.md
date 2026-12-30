@@ -28,6 +28,19 @@ Komputer musi być włączony, a program uruchomiony. Bez kodu dostępu telefon 
 Połączenie nie jest szyfrowane, więc używaj go tylko we własnym Wi-Fi i nie przekierowuj portu
 w routerze. Kod zmienisz w zakładce Dane, „Połącz telefon”; stare połączenia wtedy wygasną.
 
+## Działanie w tle (Windows)
+
+Uruchom raz `start-w-tle.bat`. Tracker działa odtąd bez czarnego okna, startuje razem z Windows
+i wpuszcza telefon z domowego Wi-Fi po podaniu kodu. Strona jest jak zawsze pod adresem
+<http://127.0.0.1:8420>. Gdy Windows zapyta o zaporę, zezwól dla sieci prywatnych.
+
+Autostart, dostęp dla telefonu i wyłączenie programu są w zakładce Dane, w sekcji „Działanie w tle”.
+Komputer nie może spać: telefon połączy się dopiero po jego wybudzeniu. Komunikaty programu
+zapisuje plik `dane/program.log`.
+
+Przed usunięciem lub przeniesieniem folderu wyłącz autostart. Przy aktualizacji wystarczy uruchomić
+`start-w-tle.bat` z nowego folderu: zamknie starą wersję i przejmie autostart.
+
 ## Skąd biorą się dane
 
 XTB [wyłączyło swoje API 14 marca 2025](https://www.xtb.com/int/help-center/our-platforms-1/do-you-offer-api-1),
@@ -101,5 +114,6 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `portfel/engine.py` | pozycje, historia wartości, wskaźniki |
 | `portfel/taxes.py` | podatek z IKE, IKZE i OKI |
 | `portfel/phone.py` | tryb na telefon i kod dostępu |
+| `portfel/background.py` | działanie w tle i autostart Windows |
 | `portfel/app.py` | lokalne API |
 | `portfel/static/` | interfejs bez kroku budowania |

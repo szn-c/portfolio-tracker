@@ -56,8 +56,10 @@ def is_home_address(address: str) -> bool:
 class PhoneAccess:
     """Kod dostępu zapisany w folderze danych, żeby telefon nie musiał go podawać po każdym starcie."""
 
-    def __init__(self, path: Path, address: str, port: int):
+    def __init__(self, path: Path, address: str | None, port: int):
+        # Adres jest nieznany, dopóki komputer nie połączy się z siecią domową.
         self.path, self.address, self.port = path, address, port
+        self.enabled = True
         self._lock = threading.Lock()
         self._failures: dict[str, tuple[int, float]] = {}
         try:
@@ -108,6 +110,8 @@ class PhoneAccess:
         return max(0, int(until - time.monotonic() + 0.999)) if until else 0
 
     def describe(self) -> dict:
+        if not self.address:
+            return {"url": None, "code": self.shown_code, "qr": None}
         # Kod jest po znaku #, więc przeglądarka nie wysyła go w adresie ani nie zapisuje w logach.
         code = segno.make(f"{self.url}/#kod={self.code}", error="m", micro=False)
         size = code.symbol_size(border=4)[0]

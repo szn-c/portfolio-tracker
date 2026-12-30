@@ -19,9 +19,8 @@ from fastapi import FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import __version__, limits, portfolio, taxes
+from . import __version__, background, limits, portfolio, taxes
 from .db import DEFAULT_SETTINGS, Database, get_settings, set_setting
 from .importer import AccountNeeded, FolderWatcher, import_file, unpack
 from .phone import COOKIE, COOKIE_AGE, PhoneAccess
@@ -67,6 +66,11 @@ class KindBody(BaseModel):
     whole_type: bool = False
 
 
+class BackgroundBody(BaseModel):
+    autostart: bool | None = None
+    phone: bool | None = None
+
+
 class LoginBody(BaseModel):
     code: str = Field(max_length=40)
 
@@ -85,7 +89,8 @@ class InstrumentBody(BaseModel):
     currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
 
 
-def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, phone: PhoneAccess | None = None) -> FastAPI:
+def create_app(data_dir: Path, *, demo: bool = False, background_jobs: bool = True, phone: PhoneAccess | None = None,
+               in_background: bool = False, start_args: list[str] | None = None) -> FastAPI:
     db = Database(data_dir / "portfel.db")
     inbox = data_dir / "import"
     inbox.mkdir(parents=True, exist_ok=True)
@@ -95,7 +100,7 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        if background and not demo:
+        if background_jobs and not demo:
             updater.start()
             watcher.start()
         yield
@@ -105,8 +110,13 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
     app.state.db, app.state.updater, app.state.watcher = db, updater, watcher
 
     # Strony otwarte w tej samej przeglądarce nie mogą czytać ani zmieniać danych portfela.
-    hosts = ["127.0.0.1", "localhost", "testserver"] + ([phone.address] if phone else [])
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
+    def known_host(request: Request) -> bool:
+        host = request.headers.get("host", "").rsplit(":", 1)[0].lower()
+        # Adres dla telefonu może się zmienić w trakcie działania.
+        return host in ("127.0.0.1", "localhost", "testserver") or bool(phone and phone.address and host == phone.address)
+
+    app.state.quit = lambda: None
+    app.state.listener = None
 
     def is_remote(request: Request) -> bool:
         """Czy pyta inne urządzenie. Liczy się adres połączenia, nie nagłówki, które można podrobić."""
@@ -114,6 +124,8 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
+        if not known_host(request):
+            return JSONResponse({"detail": "Nieznany adres."}, 400)
         origin = request.headers.get("origin")
         if request.method not in ("GET", "HEAD") and origin:
             if urlsplit(origin).netloc != request.headers.get("host"):
@@ -123,7 +135,7 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
             if not phone.valid(request.cookies.get(COOKIE)):
                 return JSONResponse({"detail": "Podaj kod dostępu."}, 401)
             # Rzeczy, które dotyczą samego komputera albo całej bazy naraz, zostają na komputerze.
-            if path in ("/api/backup", "/api/phone", "/api/phone/reset"):
+            if path in ("/api/backup", "/api/phone", "/api/phone/reset", "/api/background", "/api/quit"):
                 return JSONResponse({"detail": "To można zrobić tylko na komputerze."}, 403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-cache"
@@ -146,7 +158,8 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
 
     @app.get("/api/phone")
     def phone_info() -> dict:
-        return {"on": phone is not None, **(phone.describe() if phone else {})}
+        on = phone is not None and phone.enabled
+        return {"on": on, "background": in_background, **(phone.describe() if on else {})}
 
     @app.post("/api/phone/reset")
     def phone_reset() -> dict:
@@ -154,6 +167,42 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
             raise HTTPException(404, "Tryb na telefon jest wyłączony.")
         phone.reset()
         return {"on": True, **phone.describe()}
+
+    def background_state() -> dict:
+        return {
+            "running": in_background,
+            "supported": background.SUPPORTED,
+            "autostart": background.autostart_command() is not None,
+            "phone": phone is not None and phone.enabled,
+        }
+
+    @app.get("/api/background")
+    def get_background() -> dict:
+        return background_state()
+
+    @app.put("/api/background")
+    def put_background(body: BackgroundBody) -> dict:
+        if body.autostart is not None:
+            if not background.SUPPORTED:
+                raise HTTPException(409, "Autostart działa tylko na Windows.")
+            try:
+                background.set_autostart(body.autostart, start_args or [])
+            except (OSError, ValueError) as error:
+                raise HTTPException(409, f"Nie udało się zmienić autostartu. {error}") from error
+        if body.phone is not None and phone is not None and in_background:
+            with db.connect() as conn:
+                set_setting(conn, "phone_in_background", "1" if body.phone else "0")
+            phone.enabled = body.phone
+            if app.state.listener:
+                app.state.listener.check()
+        return background_state()
+
+    @app.post("/api/quit")
+    def quit_program() -> dict:
+        if not in_background:
+            raise HTTPException(409, "Program działa w oknie. Zamknij to okno, żeby go wyłączyć.")
+        app.state.quit()
+        return {"ok": True}
 
     @app.get("/api/state")
     def state(request: Request) -> dict:
@@ -180,7 +229,8 @@ def create_app(data_dir: Path, *, demo: bool = False, background: bool = True, p
             "program": {
                 "version": __version__,
                 "data": "" if remote else str(data_dir.resolve()),
-                "phone": phone is not None,
+                "phone": phone is not None and phone.enabled,
+                "background": in_background,
             },
             "accounts": accounts,
             "imports": imports,

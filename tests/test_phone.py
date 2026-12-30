@@ -18,7 +18,7 @@ def access(tmp_path):
 
 @pytest.fixture
 def app(tmp_path, access):
-    return create_app(tmp_path, background=False, phone=access)
+    return create_app(tmp_path, background_jobs=False, phone=access)
 
 
 def device(app, ip="192.168.1.50"):
@@ -100,8 +100,8 @@ def test_code_survives_restart(tmp_path, access):
 
 
 def test_phone_mode_is_off_by_default(tmp_path):
-    client = TestClient(create_app(tmp_path, background=False))
-    assert client.get("/api/phone").json() == {"on": False}
+    client = TestClient(create_app(tmp_path, background_jobs=False))
+    assert client.get("/api/phone").json()["on"] is False
     assert client.post("/api/login", json={"code": "x"}).status_code == 404
 
 
